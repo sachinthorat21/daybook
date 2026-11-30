@@ -121,7 +121,7 @@ function setKind(k){ kind=k; document.querySelectorAll('#kindSeg button').forEac
 function status(t){ $('status').textContent=t; }
 function msg(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'bad'); }
 function clearForm(){ ['fAmt','fTo','fCat','fRecv','fQty','fUnit','fNote'].forEach(i=>$(i).value=''); $('fDate').value=today(); $('fMethod').value='Cash'; $('fType').value='Material'; setKind('payment'); $('heard').textContent=''; $('msg').className='msg'; markCat(); }
-function markCat(){ $('fCat').classList.toggle('warn', $('fCat').value!=='' && !(($('fCat').value) in catTypes)); }
+function markCat(){ $('fCat').classList.toggle('warn', $('fCat').value!=='' && !(($('fCat').value) in catTypes)); newCatOk=''; }
 
 /* ---------- matching ---------- */
 const norm = s => String(s||'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
@@ -187,9 +187,11 @@ function problems(){
   const e=[];
   if(!(+$('fAmt').value>0)) e.push('amount');
   if(!$('fTo').value.trim()) e.push('paid to');
-  if(!($('fCat').value in catTypes)) e.push('category');
+  if(!$('fCat').value.trim()) e.push('category');
   return e;
 }
+const isNewCat = () => { const c=$('fCat').value.trim(); return c!=='' && !(c in catTypes) && !best(Object.keys(catTypes), c, 2); };
+let newCatOk = '';
 const inr = n => Number(n).toLocaleString('en-IN');
 function readBack(){
   const k = kind==='advance' ? 'Advance of' : 'Paid';
@@ -242,6 +244,11 @@ async function voiceFlow(){
       const t = 'I could not get the '+bad.join(' and ')+'. Please fix it on screen and press Save.';
       status(t); await speak(t); return;
     }
+    if(isNewCat()){
+      const t = $('fCat').value+' is a new category. Check it and press Save to add it.';
+      msg('“'+$('fCat').value+'” is not in your list. Check the spelling, then tap Save twice to add it as a new category.', false);
+      status(t); await speak(t); return;
+    }
     status('Confirm: '+readBack());
     const spoke = await speak(readBack());
     if(!spoke){ status('Check the entry and press Save.'); return; }
@@ -274,7 +281,10 @@ function buildLine(){
 }
 async function save(byVoice){
   const bad=problems();
-  if(bad.length){ msg('Please fill: '+bad.join(', ')+(bad.includes('category')?' (choose from the list)':''), false); return; }
+  if(bad.length){ msg('Please fill: '+bad.join(', '), false); return; }
+  const cat=$('fCat').value.trim();
+  if(isNewCat() && newCatOk!==cat){ newCatOk=cat;
+    msg('“'+cat+'” is a new category (Type: '+$('fType').value+'). Tap Save again to add it — Excel will add it to your category list on the next sync.', false); return; }
   const {col,f}=buildLine(), id=newId();
   const body = 'KEY\t'+cfg.key+'\nR\t'+col+'\t'+id+'\t0\t'+f.join('\t');
   $('save').disabled=true; status('Saving…');
@@ -286,6 +296,7 @@ async function save(byVoice){
     msg(label+' Excel will pick it up on its next sync.', true);
     status('Saved. Tap the mic for the next entry.');
     rememberName($('fTo').value); rememberName($('fRecv').value);
+    if(!(cat in catTypes)){ catTypes[cat]=$('fType').value; LS.set('catTypes', catTypes); fillLists(); }
     if(byVoice) await speak('Saved.');
     setTimeout(()=>{ if(!busy) { const keep=$('msg').textContent; clearForm(); msg(keep,true); } }, 1500);
   } catch(e){
