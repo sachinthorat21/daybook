@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E2A4A">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Daybook · Voice Entry</title>
+<style>
+  :root { --navy:#0E2A4A; --amber:#F5A623; --bg:#F4F6F9; --ink:#1B2430; --muted:#6B7685; --ok:#1E8E3E; --bad:#C62828; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--navy); color:#fff; padding:14px 16px; display:flex; align-items:center; justify-content:space-between; }
+  header b { letter-spacing:.06em; }
+  header button { background:none; border:1px solid rgba(255,255,255,.4); color:#fff; border-radius:8px; padding:6px 10px; font-size:13px; }
+  main { padding:16px; max-width:560px; margin:0 auto; }
+  #mic { display:block; margin:8px auto 10px; width:132px; height:132px; border-radius:50%; border:none; background:var(--amber); color:var(--navy);
+         font-size:15px; font-weight:700; box-shadow:0 6px 18px rgba(0,0,0,.18); }
+  #mic.on { animation:pulse 1.2s infinite; background:#ffbf4d; }
+  @keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(245,166,35,.6)} 70%{box-shadow:0 0 0 22px rgba(245,166,35,0)} 100%{box-shadow:0 0 0 0 rgba(245,166,35,0)} }
+  #status { text-align:center; font-size:15px; min-height:22px; color:var(--muted); }
+  #heard { text-align:center; font-style:italic; min-height:22px; margin:6px 0 14px; }
+  .card { background:#fff; border-radius:12px; padding:14px; box-shadow:0 1px 4px rgba(0,0,0,.08); }
+  .row { display:flex; gap:10px; }
+  .row > div { flex:1; }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 3px; }
+  input, select { width:100%; padding:10px; border:1px solid #CDD3DB; border-radius:8px; font-size:16px; background:#fff; }
+  .warn { border-color:var(--bad); background:#FFF4F4; }
+  .actions { display:flex; gap:10px; margin-top:14px; }
+  .actions button { flex:1; padding:13px; font-size:16px; border-radius:10px; border:none; font-weight:600; }
+  #save { background:var(--navy); color:#fff; }
+  #clear { background:#E3E7ED; color:var(--ink); }
+  .msg { margin-top:12px; padding:10px; border-radius:8px; display:none; }
+  .msg.ok { display:block; background:#E8F5EC; color:var(--ok); }
+  .msg.bad { display:block; background:#FDECEC; color:var(--bad); }
+  .hint { font-size:13px; color:var(--muted); margin-top:14px; line-height:1.5; }
+  #setup { display:none; }
+  .seg { display:flex; gap:6px; margin-top:4px; }
+  .seg button { flex:1; padding:9px; border-radius:8px; border:1px solid #CDD3DB; background:#fff; font-size:14px; }
+  .seg button.sel { background:var(--navy); color:#fff; border-color:var(--navy); }
+</style>
+</head>
+<body>
+<header><b>DAYBOOK · VOICE</b><button id="gear">Settings</button></header>
+<main>
+  <section id="setup" class="card">
+    <b>One-time setup</b>
+    <label>Web app URL (same as in Excel's SyncGoogle module)</label>
+    <input id="cfgUrl">
+    <label>Access key (SYNC_KEY in Excel's SyncGoogle module)</label>
+    <input id="cfgKey" autocomplete="off">
+    <div class="actions"><button id="cfgSave" style="background:var(--navy);color:#fff">Save &amp; load names</button></div>
+    <div id="cfgMsg" class="msg"></div>
+  </section>
+
+  <section id="app">
+    <button id="mic">TAP &amp; SPEAK</button>
+    <div id="status">Say: “Paid 5,100 cash to Karbhari for Rebar Grouts, received by Karbhari”</div>
+    <div id="heard"></div>
+
+    <div class="card">
+      <label>Entry type</label>
+      <div class="seg" id="kindSeg">
+        <button data-k="payment" class="sel">Payment</button>
+        <button data-k="advance">Advance given</button>
+      </div>
+      <div class="row">
+        <div><label>Date</label><input id="fDate" type="date"></div>
+        <div><label>Amount (₹)</label><input id="fAmt" type="number" inputmode="decimal"></div>
+      </div>
+      <label>Paid To</label><input id="fTo" list="names">
+      <label>Category (Particulars)</label><input id="fCat" list="cats">
+      <div class="row">
+        <div><label>Method</label>
+          <select id="fMethod"><option>Cash</option><option>Upi</option><option>Bank Transfer</option><option>Cheque</option></select></div>
+        <div><label>Type</label>
+          <select id="fType"><option>Material</option><option>Labour</option><option>Service</option><option>Tools</option><option>Overhead</option></select></div>
+      </div>
+      <label>Received By</label><input id="fRecv" list="names">
+      <div class="row">
+        <div><label>Quantity</label><input id="fQty" type="number" inputmode="decimal"></div>
+        <div><label>Unit</label><input id="fUnit"></div>
+      </div>
+      <label>Description / Notes</label><input id="fNote">
+      <div class="actions"><button id="clear">Clear</button><button id="save">Save</button></div>
+      <div id="msg" class="msg"></div>
+    </div>
+    <div class="hint">
+      Speak in this order (any order works, these words are what it looks for):<br>
+      <b>“Paid</b> 5,100 <b>cash / UPI / bank transfer / cheque to</b> &lt;name&gt; <b>for</b> &lt;category&gt;<b>, received by</b> &lt;name&gt;”<br>
+      Optional: “<b>quantity</b> 10 bags”, “<b>note</b> …”, “<b>yesterday</b>”. Start with “<b>advance</b>” for an advance.<br>
+      After the read-back, say <b>“yes”</b> (or haan / ho / save) to save, <b>“no”</b> to cancel.
+    </div>
+  </section>
+  <datalist id="names"></datalist><datalist id="cats"></datalist>
+</main>
+
+<script>
+/* ---------- defaults (from the Plot 51 Day Book, refreshed from the Google Sheet) ---------- */
+const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbwg9NEdkSOfmXa9DXrEOG1Y5FdhweCQ1c6iEsmhvrRU5J8K1ngM44PL3NagTIPoy-Xx/exec";
+const CAT_TYPES = {"Documents":"Service","Borewell":"Service","Survey":"Service","Excavation":"Labour","Labour Shed":"Material","Site Consumables":"Tools","Cement":"Material","Bricks":"Material","Crush Sand":"Material","Aggregate":"Material","Watchman & Curing":"Labour","Reinforcement":"Material","Dept Labour":"Labour","Refreshment":"Service","RMC":"Material","Centring & Shuttering":"Service","Binding Wire":"Material","Concrete Cover":"Material","M Sand":"Material","Plumbing":"Material","Water Tanker":"Service","Thermacol":"Material","CCTV":"Material","Curing":"Labour","Generator":"Service","Electricity Bill":"Service","Stone Breaking Labour":"Labour","Stone":"Material","Stone Breaking JCB":"Labour","Office Stationary":"Overhead","JCB":"Labour","Rubble Soling":"Labour","Antitermite Treatment":"Material","Raincoat":"Service","Plinth Compaction":"Labour","Tarpolin Paper":"Material","Murum":"Material","Polythene sheet":"Material","Sanitary & CP Fittings":"Material","Site Office":"Overhead","Architects & Interior Designers":"Service","Shuttering Tape":"Material","Electric Work":"Material","3D View":"Service","Site Welfare – Gift/Bonus":"Service","Water Proofing":"Material","Mistry":"Labour","Helper":"Labour","Rebar Grouts":"Service","Brickwork":"Labour"};
+const DEFAULT_NAMES = ["Vaibhav","Padmavati Traders","Ajinkya Chavan","Surjeet Dad","Shree Dattkrupa Services","Bhavkanna Jadhav","Sopan","Sandeep Gaikwad","Bhumi RMC","Maruti","Shree Enterprises","M/S S K Agencies","Gomtesh Steel","Burle","Sachin Kamble","RRUP Enterprises","Krushna Brick Supplier","Uttapa","MSEB","Muley Xerox","Sagar Mulla","Satish Namdev kaluche","Ganesh Patil","Mahadeo","Pooja RMC","Gaurav","Shri Balaji Traders","Yugesh Enterprises","Rishabh Kumbhar","Rushabh Kumbhar","Sachin patil","Tahir","Damodar Yalan Patil","Vinay Kukade","Yuvraj Tivale","Soham Patil","Constro Agencies","Sudarshan Yadav","Telywell Services","Kishan Lalwani","Titus Shop","Kohinoor Tarpolin","Sunil Jadhav","Ranjeet Kumbhar","Sagar Bhosale","Oswal","Karan Stone Crusher","Uday Giri","Deep Mondal","Ganesh Sales & Services","Avishkar Toilet","Ravi Patil","Durga Weight","Karbhari","Karbhari Breaker and core cutting","Changbhala Construction","Manoj Kumar","Kaluche","Shri Mahalakshmi Ceramics","Jaydeep Shinde"];
+
+const LS = { get:(k,d)=>{ try{ const v=localStorage.getItem('dbv_'+k); return v==null?d:JSON.parse(v);}catch(e){return d;} },
+             set:(k,v)=>{ try{ localStorage.setItem('dbv_'+k, JSON.stringify(v)); }catch(e){} } };
+let cfg = { url: LS.get('url', DEFAULT_URL), key: LS.get('key', '') };
+let catTypes = Object.assign({}, CAT_TYPES, LS.get('catTypes', {}));
+let names = Array.from(new Set(DEFAULT_NAMES.concat(LS.get('names', []))));
+let kind = 'payment';
+const $ = id => document.getElementById(id);
+
+/* ---------- UI helpers ---------- */
+function fillLists(){
+  $('names').innerHTML = names.map(n=>`<option value="${esc(n)}">`).join('');
+  $('cats').innerHTML = Object.keys(catTypes).map(n=>`<option value="${esc(n)}">`).join('');
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function today(off=0){ const d=new Date(); d.setDate(d.getDate()+off); const z=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate()); }
+function setKind(k){ kind=k; document.querySelectorAll('#kindSeg button').forEach(b=>b.classList.toggle('sel', b.dataset.k===k)); }
+function status(t){ $('status').textContent=t; }
+function msg(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'bad'); }
+function clearForm(){ ['fAmt','fTo','fCat','fRecv','fQty','fUnit','fNote'].forEach(i=>$(i).value=''); $('fDate').value=today(); $('fMethod').value='Cash'; $('fType').value='Material'; setKind('payment'); $('heard').textContent=''; $('msg').className='msg'; markCat(); }
+function markCat(){ $('fCat').classList.toggle('warn', $('fCat').value!=='' && !(($('fCat').value) in catTypes)); }
+
+/* ---------- matching ---------- */
+const norm = s => String(s||'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+function bigrams(s){ s=' '+norm(s)+' '; const a=[]; for(let i=0;i<s.length-1;i++) a.push(s.slice(i,i+2)); return a; }
+function dice(a,b){ const A=bigrams(a), B=bigrams(b); if(!A.length||!B.length) return 0; const m=new Map(); A.forEach(x=>m.set(x,(m.get(x)||0)+1)); let hit=0; B.forEach(x=>{ const c=m.get(x)||0; if(c>0){hit++; m.set(x,c-1);} }); return 2*hit/(A.length+B.length); }
+function best(list, spoken, min){
+  const s=norm(spoken); if(!s) return null; let top=null, sc=0;
+  for(const item of list){ const n=norm(item); let v = n===s ? 2 : (n.startsWith(s)||s.startsWith(n)) ? 1.2 : dice(n,s);
+    if(v>sc){ sc=v; top=item; } }
+  return sc>=min ? top : null;
+}
+const titleCase = s => s.replace(/\b\w/g, c=>c.toUpperCase());
+
+/* ---------- parsing one spoken sentence ---------- */
+const WORDNUM = {one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,fifteen:15,twenty:20,thirty:30,forty:40,fifty:50,hundred:100};
+function parseAmount(t){
+  let m = t.match(/(\d+(?:\.\d+)?|\w+)\s*(?:lakh|lakhs|lac|lacs)\b(?:\s*(?:and\s*)?(\d[\d,]*))?/);
+  if(m){ const base = isNaN(+m[1]) ? (WORDNUM[m[1]]||0) : +m[1]; if(base) return Math.round(base*100000 + (m[2]? +m[2].replace(/,/g,''):0)); }
+  m = t.match(/(\d+(?:\.\d+)?|\w+)\s*(?:thousand|k)\b(?:\s*(?:and\s*)?(\d[\d,]*))?/);
+  if(m){ const base = isNaN(+m[1]) ? (WORDNUM[m[1]]||0) : +m[1]; if(base) return Math.round(base*1000 + (m[2]? +m[2].replace(/,/g,''):0)); }
+  m = t.match(/(?:rs\.?|₹|rupees|paid|amount|advance)\s*(\d[\d,]*(?:\.\d+)?)/) || t.match(/(\d[\d,]*(?:\.\d+)?)/);
+  return m ? +m[1].replace(/,/g,'') : null;
+}
+function parse(text){
+  const raw = ' '+text.trim()+' ';
+  const t = raw.toLowerCase().replace(/₹\s*/g,'rs ');
+  const out = {};
+  out.kind = /\badvance\b/.test(t) ? 'advance' : 'payment';
+  out.amount = parseAmount(t);
+  out.method = /\b(upi|g ?pay|google pay|phone ?pe|paytm)\b/.test(t) ? 'Upi'
+             : /\b(cheque|check)\b/.test(t) ? 'Cheque'
+             : /\b(bank transfer|neft|rtgs|imps|bank|online)\b/.test(t) ? 'Bank Transfer' : 'Cash';
+  out.dateOff = /day before yesterday/.test(t) ? -2 : /\byesterday\b/.test(t) ? -1 : 0;
+  const stop = '(?=,|\\.|\\s+(?:for|received by|receive by|note|notes|description|quantity|qty|by cash|in cash|through|via|on|yesterday|today)\\b|\\s*$)';
+  const grab = re => { const m = raw.match(new RegExp('(?:'+re+')\\s+(.+?)'+stop, 'i')); return m ? m[1].trim() : ''; };
+  out.recv = grab('received by|receive by');
+  out.note = (raw.match(/\b(?:note|notes|description)\s*[:\-]?\s*(.+?)\s*$/i)||[])[1] || '';
+  let rest = raw.replace(/\b(?:received by|receive by)\s+.+?(?=,|\.|\s+(?:note|notes|description|quantity|qty)\b|\s*$)/i,' ');
+  const g2 = re => { const m = rest.match(new RegExp('(?:'+re+')\\s+(.+?)'+stop, 'i')); return m ? m[1].trim() : ''; };
+  out.to = g2('\\bto');
+  out.cat = g2('\\bfor');
+  const q = t.match(/\b(?:quantity|qty)\s*(\d+(?:\.\d+)?)\s*([a-z]+)?/);
+  if(q){ out.qty = +q[1]; out.unit = q[2]||''; }
+  out.toMatch = best(names, out.to, 0.62) || (out.to ? titleCase(out.to) : '');
+  out.recvMatch = out.recv ? (best(names, out.recv, 0.62) || titleCase(out.recv)) : out.toMatch;
+  out.catMatch = best(Object.keys(catTypes), out.cat, 0.5);
+  return out;
+}
+function applyParse(p){
+  setKind(p.kind);
+  $('fDate').value = today(p.dateOff);
+  if(p.amount!=null) $('fAmt').value = p.amount;
+  $('fMethod').value = p.method;
+  $('fTo').value = p.toMatch || '';
+  $('fCat').value = p.catMatch || p.cat || '';
+  if(p.catMatch && catTypes[p.catMatch]) $('fType').value = catTypes[p.catMatch];
+  $('fRecv').value = p.recvMatch || '';
+  if(p.qty!=null){ $('fQty').value=p.qty; $('fUnit').value=p.unit; }
+  $('fNote').value = p.note;
+  markCat();
+}
+function problems(){
+  const e=[];
+  if(!(+$('fAmt').value>0)) e.push('amount');
+  if(!$('fTo').value.trim()) e.push('paid to');
+  if(!($('fCat').value in catTypes)) e.push('category');
+  return e;
+}
+const inr = n => Number(n).toLocaleString('en-IN');
+function readBack(){
+  const k = kind==='advance' ? 'Advance of' : 'Paid';
+  return `${k} ${inr($('fAmt').value)} rupees, ${$('fMethod').value}, to ${$('fTo').value}, for ${$('fCat').value}` +
+         ($('fRecv').value && $('fRecv').value!==$('fTo').value ? `, received by ${$('fRecv').value}` : '') +
+         ($('fDate').value!==today() ? `, dated ${$('fDate').value}` : '') + '. Save?';
+}
+
+/* ---------- speech ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function speak(text){
+  return new Promise(res=>{
+    if(!('speechSynthesis' in window)) return res(false);
+    const u = new SpeechSynthesisUtterance(text); u.lang='en-IN'; u.rate=1;
+    let done=false; const fin=ok=>{ if(!done){ done=true; res(ok);} };
+    u.onend=()=>fin(true); u.onerror=()=>fin(false);
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+    setTimeout(()=>fin(speechSynthesis.speaking ? true : false), Math.max(4000, text.length*90));
+  });
+}
+function listen(){
+  return new Promise((res,rej)=>{
+    if(!SR) return rej(new Error('Speech recognition is not available in this browser. Use Chrome on Android.'));
+    const r = new SR(); r.lang='en-IN'; r.interimResults=false; r.maxAlternatives=3; r.continuous=false;
+    let got=null;
+    r.onresult = e => { got = Array.from(e.results[0]).map(a=>a.transcript); };
+    r.onerror = e => rej(new Error(e.error));
+    r.onend = () => got ? res(got) : rej(new Error('no-speech'));
+    $('mic').classList.add('on');
+    try { r.start(); } catch(e){ rej(e); }
+  }).finally(()=>$('mic').classList.remove('on'));
+}
+const YES = /\b(yes|yeah|yep|haan|ha|han|ho|hoy|save|ok|okay|correct|right|theek|thik|done|confirm)\b/i;
+const NO  = /\b(no|nope|nahi|nahin|nako|cancel|wrong|stop|change)\b/i;
+
+let busy=false;
+async function voiceFlow(){
+  if(busy) return; busy=true; $('msg').className='msg';
+  try{
+    if(!cfg.key){ showSetup(true); throw new Error('Do the one-time setup first.'); }
+    status('Listening… speak your entry');
+    const alts = await listen();
+    // pick the alternative that parses best
+    let pick = alts[0], bestScore=-1, bestP=null;
+    for(const a of alts){ const p=parse(a); const s=(p.amount?1:0)+(p.catMatch?1:0)+(p.toMatch?1:0); if(s>bestScore){bestScore=s; pick=a; bestP=p;} }
+    $('heard').textContent = '“'+pick+'”';
+    applyParse(bestP);
+    const bad = problems();
+    if(bad.length){
+      const t = 'I could not get the '+bad.join(' and ')+'. Please fix it on screen and press Save.';
+      status(t); await speak(t); return;
+    }
+    status('Confirm: '+readBack());
+    const spoke = await speak(readBack());
+    if(!spoke){ status('Check the entry and press Save.'); return; }
+    status('Say yes to save, no to cancel');
+    let ans='';
+    try { ans = (await listen()).join(' '); } catch(e){ ans=''; }
+    if(YES.test(ans) && !NO.test(ans)){ await save(true); }
+    else if(NO.test(ans)){ status('Not saved. Fix it on screen, or tap the mic to say it again.'); await speak('Not saved.'); }
+    else { status('Didn’t catch a yes. Check the entry and press Save.'); }
+  } catch(e){
+    const m = e.message==='no-speech' ? 'Didn’t hear anything. Tap the mic and try again.'
+            : e.message==='not-allowed' ? 'Microphone blocked. Allow the microphone for this page, then tap the mic.'
+            : e.message;
+    status(m);
+  } finally { busy=false; }
+}
+
+/* ---------- saving (same format the Excel sync uses) ---------- */
+function newId(){ const d=new Date(), z=n=>String(n).padStart(2,'0');
+  return 'v'+String(d.getFullYear()).slice(2)+z(d.getMonth()+1)+z(d.getDate())+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds())+'-'+Math.floor(Math.random()*1e6); }
+const clean = s => String(s==null?'':s).replace(/[\t\r\n]+/g,' ').trim();
+function buildLine(){
+  const d=$('fDate').value, amt=String(+$('fAmt').value), q=$('fQty').value, u=clean($('fUnit').value);
+  const to=clean($('fTo').value), cat=clean($('fCat').value), recv=clean($('fRecv').value)||to, note=clean($('fNote').value);
+  const meth=$('fMethod').value, type=$('fType').value;
+  if(kind==='advance')   // serial,date,paidTo,type,particulars,kind,amount,method,gstStatus,gst%,gstAmt,base,invNo,invDate,qty,unit,receivedBy,notes
+    return { col:'advances', f:['',d,to,type,cat,'Given',amt,meth,'No','0','0','0','','',q,u,recv,note] };
+  // serial,date,particulars,method,amount,description,qty,unit,paidTo,invDate,invNo,gstStatus,gst%,gstAmt,base,type,receivedBy
+  return { col:'payments', f:['',d,cat,meth,amt,note,q,u,to,d,'','No','0','0',amt,type,recv] };
+}
+async function save(byVoice){
+  const bad=problems();
+  if(bad.length){ msg('Please fill: '+bad.join(', ')+(bad.includes('category')?' (choose from the list)':''), false); return; }
+  const {col,f}=buildLine(), id=newId();
+  const body = 'KEY\t'+cfg.key+'\nR\t'+col+'\t'+id+'\t0\t'+f.join('\t');
+  $('save').disabled=true; status('Saving…');
+  try{
+    const r = await fetch(cfg.url, { method:'POST', body, headers:{'Content-Type':'text/plain;charset=utf-8'} });
+    const txt = await r.text();
+    if(!txt.startsWith('OK')) throw new Error(txt.slice(0,120) || ('HTTP '+r.status));
+    const label = (kind==='advance'?'Advance ':'')+'₹'+inr(f[col==='advances'?6:4])+' to '+$('fTo').value+' saved.';
+    msg(label+' Excel will pick it up on its next sync.', true);
+    status('Saved. Tap the mic for the next entry.');
+    rememberName($('fTo').value); rememberName($('fRecv').value);
+    if(byVoice) await speak('Saved.');
+    setTimeout(()=>{ if(!busy) { const keep=$('msg').textContent; clearForm(); msg(keep,true); } }, 1500);
+  } catch(e){
+    msg('Not saved: '+e.message+'. Check internet and try again.', false); status('Not saved.');
+    if(byVoice) await speak('Sorry, it was not saved. Please check the internet.');
+  } finally { $('save').disabled=false; }
+}
+function rememberName(n){ n=clean(n); if(!n || names.includes(n)) return; names.push(n); LS.set('names', names.filter(x=>!DEFAULT_NAMES.includes(x))); fillLists(); }
+
+/* ---------- refresh names / categories from the Google Sheet ---------- */
+async function refreshFromSheet(){
+  const r = await fetch(cfg.url+'?api=pull&key='+encodeURIComponent(cfg.key)+'&since=0&t='+Date.now());
+  const txt = await r.text(); const lines = txt.replace(/\r/g,'').split('\n');
+  if(!lines[0].startsWith('OK')) throw new Error(lines[0].slice(0,120));
+  const seen = new Set(names), typeCount = {};
+  for(const ln of lines.slice(1)){
+    const P = ln.split('\t');
+    if(P[0]==='R' && P[4]!=='1'){
+      const f=P.slice(5);
+      if(P[1]==='payments'){ [f[8],f[16]].forEach(n=>{ n=clean(n); if(n) seen.add(n); });
+        const c=clean(f[2]), ty=clean(f[15]); if(c && ty){ typeCount[c]=typeCount[c]||{}; typeCount[c][ty]=(typeCount[c][ty]||0)+1; } }
+      if(P[1]==='advances'){ [f[2],f[16]].forEach(n=>{ n=clean(n); if(n) seen.add(n); }); }
+    }
+    if(P[0]==='M' && P[1]==='particulars' && P[2]){ P[2].split('~').forEach(c=>{ c=clean(c); if(c && !/^(xyz|abc|dfe|dfg|fgh|uio|dsf|sdf)$/i.test(c) && !(c in catTypes)) catTypes[c]='Material'; }); }
+  }
+  for(const c in typeCount){ const t=Object.entries(typeCount[c]).sort((a,b)=>b[1]-a[1])[0][0]; catTypes[c]=t; }
+  names = Array.from(seen); LS.set('names', names.filter(x=>!DEFAULT_NAMES.includes(x)));
+  LS.set('catTypes', catTypes); fillLists();
+}
+
+/* ---------- setup ---------- */
+function showSetup(on){ $('setup').style.display = on?'block':'none'; $('cfgUrl').value=cfg.url; $('cfgKey').value=cfg.key; }
+$('gear').onclick = ()=> showSetup($('setup').style.display!=='block');
+$('cfgSave').onclick = async ()=>{
+  cfg.url=$('cfgUrl').value.trim(); cfg.key=$('cfgKey').value.trim(); LS.set('url',cfg.url); LS.set('key',cfg.key);
+  const m=$('cfgMsg'); m.className='msg ok'; m.textContent='Checking…';
+  try{ await refreshFromSheet(); m.textContent='Connected. Names and categories loaded.'; setTimeout(()=>showSetup(false),1200); }
+  catch(e){ m.className='msg bad'; m.textContent='Could not connect: '+e.message; }
+};
+
+/* ---------- wire up ---------- */
+$('mic').onclick = voiceFlow;
+$('save').onclick = ()=>save(false);
+$('clear').onclick = clearForm;
+$('fCat').addEventListener('input', ()=>{ markCat(); if($('fCat').value in catTypes) $('fType').value=catTypes[$('fCat').value]; });
+document.querySelectorAll('#kindSeg button').forEach(b=> b.onclick=()=>setKind(b.dataset.k));
+fillLists(); clearForm();
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(!cfg.key) showSetup(true);
+else {
+  refreshFromSheet().catch(()=>{});
+  // opened by "Hey Google, open Daybook": start listening straight away
+  if(new URLSearchParams(location.search).get('listen')==='1') setTimeout(voiceFlow, 600);
+}
+</script>
+</body>
+</html>
