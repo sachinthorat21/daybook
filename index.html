@@ -56,6 +56,10 @@
 
   <section id="app">
     <button id="mic">TAP &amp; SPEAK</button>
+    <div style="text-align:center;margin-bottom:6px">
+      <label id="billBtn" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#fff;border:1px solid #CDD3DB;font-size:15px;color:var(--navy);font-weight:600">📄 Upload bill (PDF)
+        <input id="billFile" type="file" accept="application/pdf,image/*" style="display:none"></label>
+    </div>
     <div id="status">Say: “Paid 5,100 cash to Karbhari for Rebar Grouts, received by Karbhari”</div>
     <div id="heard"></div>
 
@@ -63,7 +67,8 @@
       <label>Entry type</label>
       <div class="seg" id="kindSeg">
         <button data-k="payment" class="sel">Payment</button>
-        <button data-k="advance">Advance given</button>
+        <button data-k="advance">Advance</button>
+        <button data-k="pending">Bill (unpaid)</button>
       </div>
       <div class="row">
         <div><label>Date</label><input id="fDate" type="date"></div>
@@ -82,6 +87,15 @@
         <div><label>Quantity</label><input id="fQty" type="number" inputmode="decimal"></div>
         <div><label>Unit</label><input id="fUnit"></div>
       </div>
+      <div class="row">
+        <div><label>GST</label><select id="fGst"><option>No</option><option>Yes</option></select></div>
+        <div><label>GST %</label><select id="fPct"><option>0</option><option>5</option><option>12</option><option selected>18</option><option>28</option></select></div>
+      </div>
+      <div class="row">
+        <div><label>Bill / Invoice No.</label><input id="fInv"></div>
+        <div><label>Bill Date</label><input id="fInvDate" type="date"></div>
+      </div>
+      <div id="gstLine" class="hint" style="margin-top:6px"></div>
       <label>Description / Notes</label><input id="fNote">
       <div class="actions"><button id="clear">Clear</button><button id="save">Save</button></div>
       <div id="msg" class="msg"></div>
@@ -89,7 +103,8 @@
     <div class="hint">
       Speak in this order (any order works, these words are what it looks for):<br>
       <b>“Paid</b> 5,100 <b>cash / UPI / bank transfer / cheque to</b> &lt;name&gt; <b>for</b> &lt;category&gt;<b>, received by</b> &lt;name&gt;”<br>
-      Optional: “<b>quantity</b> 10 bags”, “<b>note</b> …”, “<b>yesterday</b>”. Start with “<b>advance</b>” for an advance.<br>
+      Optional: “<b>quantity</b> 10 bags”, “<b>with GST 18 percent</b>”, “<b>bill number</b> 245”, “<b>note</b> …”, “<b>yesterday</b>”. Start with “<b>advance</b>” for an advance.<br>
+      <b>Bills:</b> tap “Upload bill”, pick the PDF, then say “for &lt;category&gt;, received by &lt;name&gt;”. It saves as an unpaid bill (Pending Payments); if you’ve already paid, tap “Payment” first.<br>
       After the read-back, say <b>“yes”</b> (or haan / ho / save) to save, <b>“no”</b> to cancel.
     </div>
   </section>
@@ -120,7 +135,12 @@ function today(off=0){ const d=new Date(); d.setDate(d.getDate()+off); const z=n
 function setKind(k){ kind=k; document.querySelectorAll('#kindSeg button').forEach(b=>b.classList.toggle('sel', b.dataset.k===k)); }
 function status(t){ $('status').textContent=t; }
 function msg(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'bad'); }
-function clearForm(){ ['fAmt','fTo','fCat','fRecv','fQty','fUnit','fNote'].forEach(i=>$(i).value=''); $('fDate').value=today(); $('fMethod').value='Cash'; $('fType').value='Material'; setKind('payment'); $('heard').textContent=''; $('msg').className='msg'; markCat(); }
+let bill=null;
+function clearForm(){ bill=null; ['fAmt','fTo','fCat','fRecv','fQty','fUnit','fNote','fInv','fInvDate'].forEach(i=>$(i).value=''); $('fGst').value='No'; $('fPct').value='18'; $('fDate').value=today(); $('fMethod').value='Cash'; $('fType').value='Material'; setKind('payment'); $('heard').textContent=''; $('msg').className='msg'; markCat(); gstLine(); }
+function gstCalc(){ const a=+$('fAmt').value||0, yes=$('fGst').value==='Yes', r=yes?(+$('fPct').value||0):0;
+  const base = yes ? a/(1+r/100) : a; return { yes, r, base, gst: a-base }; }
+function gstLine(){ const g=gstCalc(); $('gstLine').textContent = g.yes && +$('fAmt').value>0
+  ? `Base ₹${inr(Math.round(g.base))} + GST ${g.r}% ₹${inr(Math.round(g.gst))} = ₹${inr(+$('fAmt').value)}` : ''; }
 function markCat(){ $('fCat').classList.toggle('warn', $('fCat').value!=='' && !(($('fCat').value) in catTypes)); newCatOk=''; }
 
 /* ---------- matching ---------- */
@@ -150,12 +170,18 @@ function parse(text){
   const t = raw.toLowerCase().replace(/₹\s*/g,'rs ');
   const out = {};
   out.kind = /\badvance\b/.test(t) ? 'advance' : 'payment';
-  out.amount = parseAmount(t);
+  out.amount = parseAmount(t.replace(/\d{1,2}\s*(?:%|percent|per cent)/g,' ').replace(/\b(?:bill|invoice)\s*(?:number|no\.?|num|#)?\s*[a-z0-9\/\-]+/g,' '));
+  out.methodSaid = /\b(upi|g ?pay|google pay|phone ?pe|paytm|cheque|check|bank transfer|neft|rtgs|imps|bank|online|cash)\b/.test(t);
   out.method = /\b(upi|g ?pay|google pay|phone ?pe|paytm)\b/.test(t) ? 'Upi'
              : /\b(cheque|check)\b/.test(t) ? 'Cheque'
              : /\b(bank transfer|neft|rtgs|imps|bank|online)\b/.test(t) ? 'Bank Transfer' : 'Cash';
   out.dateOff = /day before yesterday/.test(t) ? -2 : /\byesterday\b/.test(t) ? -1 : 0;
-  const stop = '(?=,|\\.|\\s+(?:for|received by|receive by|note|notes|description|quantity|qty|by cash|in cash|through|via|on|yesterday|today)\\b|\\s*$)';
+  const stop = '(?=,|\\.|\\s+(?:for|received by|receive by|note|notes|description|quantity|qty|by cash|in cash|through|via|on|yesterday|today|with|without|gst|g s t|bill|invoice|including|plus)\\b|\\s*$)';
+  const tg = t.replace(/\bg\.?\s?s\.?\s?t\b/g,'gst');
+  if(/\b(without|no|non)\s+gst\b/.test(tg)) out.gst='No';
+  else if(/\bgst\b/.test(tg)){ out.gst='Yes'; const pm = tg.match(/gst\D{0,12}?(\d{1,2})\s*(?:%|percent|per cent|pc)/) || tg.match(/(\d{1,2})\s*(?:%|percent|per cent|pc)\D{0,12}gst/); out.pct = pm ? +pm[1] : 18; }
+  const inv = raw.match(/\b(?:bill|invoice)\s*(?:number|no\.?|num|#)?\s*([A-Za-z0-9][A-Za-z0-9\/\-]*)/i);
+  if(inv && !/^(date|dated)$/i.test(inv[1])) out.inv = inv[1];
   const grab = re => { const m = raw.match(new RegExp('(?:'+re+')\\s+(.+?)'+stop, 'i')); return m ? m[1].trim() : ''; };
   out.recv = grab('received by|receive by');
   out.note = (raw.match(/\b(?:note|notes|description)\s*[:\-]?\s*(.+?)\s*$/i)||[])[1] || '';
@@ -171,17 +197,28 @@ function parse(text){
   return out;
 }
 function applyParse(p){
+  if(bill){   // a bill is loaded: keep its amount, supplier, date, GST and number; take only what was spoken
+    if(p.catMatch||p.cat){ $('fCat').value = p.catMatch || titleCase(p.cat); if(p.catMatch && catTypes[p.catMatch]) $('fType').value = catTypes[p.catMatch]; }
+    if(p.recv) $('fRecv').value = p.recvMatch;
+    if(p.methodSaid) $('fMethod').value = p.method;
+    if(p.qty!=null){ $('fQty').value=p.qty; $('fUnit').value=p.unit; }
+    if(p.note) $('fNote').value = p.note;
+    if(/\b(paid|already paid)\b/i.test($('heard').textContent) && p.methodSaid) setKind('payment');
+    markCat(); gstLine(); return;
+  }
   setKind(p.kind);
   $('fDate').value = today(p.dateOff);
   if(p.amount!=null) $('fAmt').value = p.amount;
   $('fMethod').value = p.method;
   $('fTo').value = p.toMatch || '';
-  $('fCat').value = p.catMatch || p.cat || '';
+  $('fCat').value = p.catMatch || (p.cat ? titleCase(p.cat) : '');
   if(p.catMatch && catTypes[p.catMatch]) $('fType').value = catTypes[p.catMatch];
   $('fRecv').value = p.recvMatch || '';
   if(p.qty!=null){ $('fQty').value=p.qty; $('fUnit').value=p.unit; }
   $('fNote').value = p.note;
-  markCat();
+  $('fGst').value = p.gst || 'No'; if(p.pct!=null) $('fPct').value = [0,5,12,18,28].includes(p.pct) ? String(p.pct) : '18';
+  $('fInv').value = p.inv || ''; $('fInvDate').value = $('fDate').value;
+  markCat(); gstLine();
 }
 function problems(){
   const e=[];
@@ -194,9 +231,11 @@ const isNewCat = () => { const c=$('fCat').value.trim(); return c!=='' && !(c in
 let newCatOk = '';
 const inr = n => Number(n).toLocaleString('en-IN');
 function readBack(){
-  const k = kind==='advance' ? 'Advance of' : 'Paid';
-  return `${k} ${inr($('fAmt').value)} rupees, ${$('fMethod').value}, to ${$('fTo').value}, for ${$('fCat').value}` +
+  const k = kind==='advance' ? 'Advance of' : kind==='pending' ? 'Unpaid bill of' : 'Paid';
+  return `${k} ${inr($('fAmt').value)} rupees` + (kind==='pending' ? `, from ${$('fTo').value}` : `, ${$('fMethod').value}, to ${$('fTo').value}`) + `, for ${$('fCat').value}` +
          ($('fRecv').value && $('fRecv').value!==$('fTo').value ? `, received by ${$('fRecv').value}` : '') +
+         ($('fGst').value==='Yes' ? `, with ${$('fPct').value} percent GST` : '') +
+         ($('fInv').value ? `, bill ${$('fInv').value}` : '') +
          ($('fDate').value!==today() ? `, dated ${$('fDate').value}` : '') + '. Save?';
 }
 
@@ -227,7 +266,7 @@ function listen(){
 const YES = /\b(yes|yeah|yep|haan|ha|han|ho|hoy|save|ok|okay|correct|right|theek|thik|done|confirm)\b/i;
 const NO  = /\b(no|nope|nahi|nahin|nako|cancel|wrong|stop|change)\b/i;
 
-let busy=false;
+let busy=false, confirmDup=false;
 async function voiceFlow(){
   if(busy) return; busy=true; $('msg').className='msg';
   try{
@@ -271,13 +310,17 @@ function newId(){ const d=new Date(), z=n=>String(n).padStart(2,'0');
   return 'v'+String(d.getFullYear()).slice(2)+z(d.getMonth()+1)+z(d.getDate())+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds())+'-'+Math.floor(Math.random()*1e6); }
 const clean = s => String(s==null?'':s).replace(/[\t\r\n]+/g,' ').trim();
 function buildLine(){
+  const g=gstCalc(), gs=g.yes?'Yes':'No', gp=String(g.yes?g.r:0), ga=String(g.yes?+g.gst.toFixed(2):0), gb=String(g.yes?+g.base.toFixed(2):+$('fAmt').value);
+  const inv=clean($('fInv').value), invd=$('fInvDate').value||$('fDate').value;
   const d=$('fDate').value, amt=String(+$('fAmt').value), q=$('fQty').value, u=clean($('fUnit').value);
   const to=clean($('fTo').value), cat=clean($('fCat').value), recv=clean($('fRecv').value)||to, note=clean($('fNote').value);
   const meth=$('fMethod').value, type=$('fType').value;
   if(kind==='advance')   // serial,date,paidTo,type,particulars,kind,amount,method,gstStatus,gst%,gstAmt,base,invNo,invDate,qty,unit,receivedBy,notes
-    return { col:'advances', f:['',d,to,type,cat,'Given',amt,meth,'No','0','0','0','','',q,u,recv,note] };
+    return { col:'advances', f:['',d,to,type,cat,'Given',amt,meth,gs,gp,ga,g.yes?gb:'0',inv,inv?invd:'',q,u,recv,note] };
   // serial,date,particulars,method,amount,description,qty,unit,paidTo,invDate,invNo,gstStatus,gst%,gstAmt,base,type,receivedBy
-  return { col:'payments', f:['',d,cat,meth,amt,note,q,u,to,d,'','No','0','0',amt,type,recv] };
+  if(kind==='pending')   // invDate,invNo,particulars,qty,amount,description,paidTo,method,unit,gstStatus,gst%,gstAmt,base,type,receivedBy
+    return { col:'pending', f:[invd,inv,cat,q,amt,note,to,meth,u,gs,gp,ga,gb,type,recv] };
+  return { col:'payments', f:['',d,cat,meth,amt,note,q,u,to,invd,inv,gs,gp,ga,gb,type,recv] };
 }
 async function save(byVoice){
   const bad=problems();
@@ -286,6 +329,11 @@ async function save(byVoice){
   if(isNewCat() && newCatOk!==cat){ newCatOk=cat;
     msg('“'+cat+'” is a new category (Type: '+$('fType').value+'). Tap Save again to add it — Excel will add it to your category list on the next sync.', false); return; }
   const {col,f}=buildLine(), id=newId();
+  const invKey = (norm($('fTo').value)+'|'+norm($('fInv').value));
+  const savedBills = LS.get('bills', {});
+  if($('fInv').value && savedBills[invKey] && !confirmDup){ confirmDup=true;
+    msg('This bill ('+$('fInv').value+') was already saved on '+savedBills[invKey]+'. Tap Save again only if you really want it twice.', false); return; }
+  confirmDup=false;
   const body = 'KEY\t'+cfg.key+'\nR\t'+col+'\t'+id+'\t0\t'+f.join('\t');
   $('save').disabled=true; status('Saving…');
   try{
@@ -296,6 +344,8 @@ async function save(byVoice){
     msg(label+' Excel will pick it up on its next sync.', true);
     status('Saved. Tap the mic for the next entry.');
     rememberName($('fTo').value); rememberName($('fRecv').value);
+    if($('fInv').value){ savedBills[invKey]=today(); LS.set('bills', savedBills); }
+    if(bill && bill.gstin){ const sup=LS.get('suppliers',{}); sup[bill.gstin]={name:$('fTo').value, cat, type:$('fType').value, recv:$('fRecv').value}; LS.set('suppliers', sup); }
     if(!(cat in catTypes)){ catTypes[cat]=$('fType').value; LS.set('catTypes', catTypes); fillLists(); }
     if(byVoice) await speak('Saved.');
     setTimeout(()=>{ if(!busy) { const keep=$('msg').textContent; clearForm(); msg(keep,true); } }, 1500);
@@ -305,6 +355,113 @@ async function save(byVoice){
   } finally { $('save').disabled=false; }
 }
 function rememberName(n){ n=clean(n); if(!n || names.includes(n)) return; names.push(n); LS.set('names', names.filter(x=>!DEFAULT_NAMES.includes(x))); fillLists(); }
+
+/* ---------- reading a PDF bill ---------- */
+// Bill reader shared by the Daybook page (browser) and the local test (node).
+// pageItems: [{str, x, y}] for page 1 (+2), y increasing downward.
+function billLines(items){
+  const rows=[];
+  items.filter(i=>i.str && i.str.trim()).sort((a,b)=>a.y-b.y||a.x-b.x).forEach(it=>{
+    let r=rows.find(r=>Math.abs(r.y-it.y)<=4);
+    if(!r){ r={y:it.y,items:[]}; rows.push(r); }
+    r.items.push(it);
+  });
+  rows.forEach(r=>{ r.items.sort((a,b)=>a.x-b.x); r.text=r.items.map(i=>i.str.trim()).join('  '); });
+  return rows.sort((a,b)=>a.y-b.y);
+}
+const BILL_NUM = s => { const m=String(s).replace(/[^\d.,-]/g,'').replace(/,/g,''); return m?parseFloat(m):NaN; };
+function parseBill(items, ownGstin){
+  const rows=billLines(items), all=rows.map(r=>r.text).join('\n'), out={};
+  const near = (labelRe, valRe) => {        // value printed under or beside a label (Tally layout)
+    for(const r of rows){ const li=r.items.find(i=>labelRe.test(i.str)); if(!li) continue;
+      const same=r.items.filter(i=>i.x>li.x && i.x-li.x<260 && valRe.test(i.str.trim()) && !labelRe.test(i.str));
+      const below=rows.filter(o=>o.y>r.y && o.y-r.y<30).flatMap(o=>o.items).filter(i=>Math.abs(i.x-li.x)<45 && valRe.test(i.str.trim()));
+      const v=(below[0]||same[0]); if(v) return v.str.trim().replace(/^[:\s]+/,''); }
+    return '';
+  };
+  // invoice number + date
+  out.inv = near(/^\s*(Invoice|Bill)\s*(No|Number)\.?/i, /^[:\s]*[A-Z0-9][A-Z0-9\/\-]{0,30}$/i);
+  if(!out.inv){ const m=all.match(/(?:Invoice|Bill)\s*(?:No\.?|Number)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-]{1,30})/i); if(m) out.inv=m[1]; }
+  const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+  const toISO = s => { let m=s.match(/(\d{1,2})[-\s\/.]([A-Za-z]{3})[a-z]*[-\s\/.,]*(\d{2,4})/);
+      if(m){ let y=+m[3]; if(y<100) y+=2000; const mo=MON[m[2].toLowerCase()]; if(mo) return `${y}-${String(mo).padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+      m=s.match(/(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/);
+      if(m){ let y=+m[3]; if(y<100) y+=2000; return `${y}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`; } return ''; };
+  const dRaw = near(/^\s*(Dated|Invoice\s*Date|Bill\s*Date|Date)\s*:?\s*$/i, /\d{1,2}[-\s\/.]([A-Za-z]{3}|\d{1,2})[-\s\/.,]*\d{2,4}/);
+  out.date = toISO(dRaw) || toISO((all.match(/(?:Dated|Date)\s*[:\-]?\s*([^\n]{6,14})/i)||[])[1]||'');
+  // GSTINs: seller = first one that is not ours
+  const gst = (all.match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b/g)||[]).filter(g=>g!==ownGstin);
+  out.gstin = gst[0]||'';
+  // seller name: first real line before the seller's GSTIN
+  const skip=/(IRN|Ack|Tax\s*Invoice|e-?Invoice|ORIGINAL|DUPLICATE|TRIPLICATE|Page|GSTIN|^\s*[:\-]|^\W*$|^\d)/i;
+  for(const r of rows){ if(out.gstin && r.text.includes(out.gstin)) break;
+    const left=r.items.filter(i=>i.x<r.items[0].x+250).map(i=>i.str.trim()).join(' ').trim();
+    if(left && !skip.test(left) && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(left) && !/^[0-9a-f\-]{10,}$/i.test(left) && !/:/.test(left)){ out.seller=left.replace(/\s+(Invoice|Dated|Delivery|e-?Way|Buyer|Mode|Reference|Bill|Date)\b.*$/i,'').trim(); break; } }
+  // money
+  const totInv = all.match(/Total\s*Inv(?:oice)?\s*Amt\s*:?\s*([\d,]+\.\d{2})/i) || all.match(/Grand\s*Total\s*[^\d\n]{0,6}([\d,]+\.\d{2})/i);
+  let total = totInv ? BILL_NUM(totInv[1]) : NaN;
+  if(isNaN(total)){ let best=0; for(const r of rows) if(/\bTotal\b/i.test(r.text)){ (r.text.match(/[\d,]+\.\d{2}/g)||[]).forEach(v=>{ const n=BILL_NUM(v); if(n>best) best=n; }); } total = best||NaN; }
+  out.total = total;
+  let taxable = BILL_NUM((all.match(/Tot(?:al)?\.?\s*Taxable\s*(?:Amt|Amount|Value)\s*:?\s*([\d,]+\.\d{2})/i)||[])[1]||'');
+  let tax = NaN;
+  const hsn = rows.find(r=>/^\s*Total\b/i.test(r.text) && (r.text.match(/[\d,]+\.\d{2}/g)||[]).length>=3);
+  if(hsn){ const ns=hsn.text.match(/[\d,]+\.\d{2}/g).map(BILL_NUM); if(isNaN(taxable)) taxable=ns[0]; tax=ns[ns.length-1]; }
+  if(isNaN(tax)){ let s=0; (all.match(/(?:CGST|SGST|IGST|UTGST)[^\n]*?([\d,]+\.\d{2})\s*$/gim)||[]).forEach(l=>{ s+=BILL_NUM(l.match(/([\d,]+\.\d{2})\s*$/)[1]); }); if(s) tax=s; }
+  if(isNaN(taxable) && !isNaN(tax) && !isNaN(total)) taxable = total-tax;
+  out.taxable=taxable; out.tax=tax;
+  if(taxable>0 && tax>0){ const r=tax/taxable*100; out.rate=[5,12,18,28].reduce((a,b)=>Math.abs(b-r)<Math.abs(a-r)?b:a); }
+  else if(tax===0) out.rate=0;
+  // items: numbered lines under "Description of Goods"
+  const start=rows.findIndex(r=>/Description\s+of\s+(Goods|Services)/i.test(r.text)), names=[];
+  if(start>=0) for(const r of rows.slice(start+1)){ if(/^\s*(Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
+    const m=r.text.match(/^\s*(\d{1,3})\s+([A-Za-z][A-Za-z .\/&]+?)(?:\s*-\s*\d|\s{2,}|$)/); if(m) names.push(m[2].replace(/\s+/g,' ').trim()); }
+  out.items=names.length;
+  out.desc = names.length ? Array.from(new Set(names)).slice(0,4).join(', ')+(names.length>1?` (${names.length} items)`:'') : '';
+  return out;
+}
+
+
+const OWN_GSTIN = '27AALFI0851N1ZZ';   // IONiQ Builders & Developers LLP
+let pdfjsReady=null;
+function loadPdfJs(){
+  if(pdfjsReady) return pdfjsReady;
+  pdfjsReady = new Promise((res,rej)=>{ const sc=document.createElement('script');
+    sc.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.onload=()=>{ pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; res(pdfjsLib); };
+    sc.onerror=()=>{ pdfjsReady=null; rej(new Error('Could not load the PDF reader. Check internet.')); };
+    document.head.appendChild(sc); });
+  return pdfjsReady;
+}
+async function readBill(file){
+  $('msg').className='msg';
+  if(!/pdf/i.test(file.type) && !/\.pdf$/i.test(file.name)){
+    msg('Only PDF bills (from the supplier’s software, e.g. Tally) can be read here. For a photo of a paper bill, fill it by voice, or send the photo to Claude.', false); return; }
+  status('Reading bill…');
+  const lib = await loadPdfJs();
+  const doc = await lib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
+  const items=[]; let off=0;
+  for(let p=1;p<=Math.min(doc.numPages,4);p++){ const pg=await doc.getPage(p); const vp=pg.getViewport({scale:1}); const tc=await pg.getTextContent();
+    tc.items.forEach(i=>items.push({str:i.str,x:i.transform[4],y:off+vp.height-i.transform[5]})); off+=vp.height+50; }
+  if(items.filter(i=>i.str.trim()).length<20){ msg('This PDF is a scanned picture, so its text can’t be read. Fill it by voice instead.', false); status(''); return; }
+  const b = parseBill(items, OWN_GSTIN);
+  if(!(b.total>0)){ msg('Could not find the bill total. Please fill the amount yourself.', false); }
+  clearForm(); bill=b;
+  const sup = (LS.get('suppliers',{}))[b.gstin] || {};
+  setKind('pending');
+  $('fAmt').value = b.total>0 ? Math.round(b.total) : '';
+  $('fTo').value = sup.name || best(names, b.seller||'', 0.6) || titleCase((b.seller||'').toLowerCase());
+  if(sup.cat){ $('fCat').value=sup.cat; $('fType').value=sup.type||catTypes[sup.cat]||'Material'; }
+  if(sup.recv) $('fRecv').value=sup.recv;
+  $('fInv').value = b.inv||''; $('fInvDate').value = b.date||today();
+  $('fGst').value = b.tax>0 ? 'Yes' : 'No'; if(b.rate) $('fPct').value=String(b.rate);
+  $('fNote').value = b.desc||'';
+  markCat(); gstLine();
+  const miss = [!$('fCat').value&&'category', !$('fRecv').value&&'received by'].filter(Boolean);
+  status('Bill read: '+$('fTo').value+' · ₹'+inr($('fAmt').value)+(b.rate?' · GST '+b.rate+'%':'')+'. '+
+    (miss.length ? 'Tap the mic and say “for <category>, received by <name>”, or type it.' : 'Check and press Save.'));
+  if(b.taxable>0 && b.tax>0) $('gstLine').textContent = `Bill: taxable ₹${inr(b.taxable)} + GST ₹${inr(b.tax)} = ₹${inr(Math.round(b.total))}`;
+}
+$('billFile').addEventListener('change', e=>{ const f=e.target.files[0]; e.target.value=''; if(f) readBill(f).catch(err=>{ msg('Could not read this bill: '+err.message, false); status(''); }); });
 
 /* ---------- refresh names / categories from the Google Sheet ---------- */
 async function refreshFromSheet(){
@@ -342,6 +499,7 @@ $('mic').onclick = voiceFlow;
 $('save').onclick = ()=>save(false);
 $('clear').onclick = clearForm;
 $('fCat').addEventListener('input', ()=>{ markCat(); if($('fCat').value in catTypes) $('fType').value=catTypes[$('fCat').value]; });
+['fAmt','fGst','fPct'].forEach(i=>{ $(i).addEventListener('input', gstLine); $(i).addEventListener('change', gstLine); });
 document.querySelectorAll('#kindSeg button').forEach(b=> b.onclick=()=>setKind(b.dataset.k));
 fillLists(); clearForm();
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
