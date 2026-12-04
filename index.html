@@ -36,7 +36,10 @@
   .msg.bad { display:block; background:#FDECEC; color:var(--bad); }
   .hint { font-size:13px; color:var(--muted); margin-top:14px; line-height:1.5; }
   #setup { display:none; }
-  .seg { display:flex; gap:6px; margin-top:4px; }
+  .seg { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+  .seg button { min-width:28%; }
+  .card.refund .noRcpt, .card.refund .noRefund { display:none; }
+  #advInfo { margin-top:6px; padding:8px 10px; border-radius:8px; background:#FFF6E5; color:#7A4B00; font-size:14px; display:none; }
   .seg button { flex:1; padding:9px; border-radius:8px; border:1px solid #CDD3DB; background:#fff; font-size:14px; }
   .seg button.sel { background:var(--navy); color:#fff; border-color:var(--navy); }
   .card.rcpt .noRcpt { display:none; }
@@ -62,7 +65,7 @@
       <label id="billBtn" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#fff;border:1px solid #CDD3DB;font-size:15px;color:var(--navy);font-weight:600">📄 Upload bill (PDF)
         <input id="billFile" type="file" accept="application/pdf,image/*" style="display:none"></label>
     </div>
-    <div id="status">Start with Paid / Advance given / Pending payment / Received … and end with “fill it”</div>
+    <div id="status">Start with Paid / Advance given / Pending payment / Received / Settle advance / Advance refund … and end with “fill it”</div>
     <div id="heard"></div>
 
     <div class="card" id="card">
@@ -72,12 +75,15 @@
         <button data-k="advance">Advance</button>
         <button data-k="pending">Pending</button>
         <button data-k="receipt">Received</button>
+        <button data-k="settle">Settle adv.</button>
+        <button data-k="refund">Adv. refund</button>
       </div>
       <div class="row">
         <div><label>Date</label><input id="fDate" type="date"></div>
         <div><label>Amount (₹)</label><input id="fAmt" type="number" inputmode="decimal"></div>
       </div>
       <label id="lblTo">Paid To</label><input id="fTo" list="names">
+      <div id="advInfo"></div>
       <label>Category (Particulars)</label><input id="fCat" list="cats">
       <div class="row">
         <div><label>Method</label>
@@ -106,6 +112,8 @@
     <div class="hint">
       <b>Start</b> with <b>Paid</b>, <b>Advance given</b>, <b>Pending payment</b> or <b>Received</b>, speak freely (pauses are fine), and <b>end with “fill it”</b>. Say “cancel” to drop it.<br>
       Received: “<b>Received</b> 5 lakh bank transfer <b>from</b> Mr A M Ramshe <b>for</b> Payment Against Invoice, invoice LSI-2 … fill it”.<br>
+      Settle: “<b>Settle advance</b> 25000 <b>of</b> Iqbal <b>for</b> Steel Column, bill 77 … fill it” (say “<b>full</b>” to settle the whole balance).<br>
+      Refund: “<b>Advance refund</b> 5300 bank transfer <b>from</b> Gomtesh Steel … fill it”.<br>
       Key words (any order):<br>
       <b>“Paid</b> 5,100 <b>cash / UPI / bank transfer / cheque to</b> &lt;name&gt; <b>for</b> &lt;category&gt;<b>, received by</b> &lt;name&gt;”<br>
       Optional: “<b>quantity</b> 10 bags”, “<b>with GST 18 percent</b>”, “<b>bill number</b> 245”, “<b>note</b> …”, “<b>yesterday</b>”. Start with “<b>advance</b>” for an advance.<br>
@@ -113,7 +121,7 @@
       After the read-back, say <b>“yes”</b> (or haan / ho / save) to save, <b>“no”</b> to cancel.
     </div>
   </section>
-  <datalist id="names"></datalist><datalist id="cats"></datalist><datalist id="rcats"></datalist>
+  <datalist id="advnames"></datalist><datalist id="names"></datalist><datalist id="cats"></datalist><datalist id="rcats"></datalist>
 </main>
 
 <script>
@@ -129,6 +137,23 @@ let catTypes = Object.assign({}, CAT_TYPES, LS.get('catTypes', {}));
 let names = Array.from(new Set(DEFAULT_NAMES.concat(LS.get('names', []))));
 let kind = 'payment';
 let rcats = Array.from(new Set(['Advance','Advance Refund','Payment Against Invoice'].concat(LS.get('rcats', []))));
+let adv = LS.get('adv', {});            // party -> {given, settled, type, cat, recv}
+const advOut = n => adv[n] ? Math.round((adv[n].given - adv[n].settled)*100)/100 : 0;
+const advParties = () => Object.keys(adv).filter(n => advOut(n) > 0);
+function findParty(text){
+  const T = norm(text).split(' '); let top=null, sc=0;
+  for(const p of advParties()){ const w = norm(p).split(' ').length;
+    for(let k=Math.max(1,w-1); k<=w+1; k++) for(let i=0;i+k<=T.length;i++){ const v = dice(T.slice(i,i+k).join(' '), p); if(v>sc){ sc=v; top=p; } } }
+  return sc>=0.6 ? top : null;
+}
+function showAdvInfo(){
+  const n=$('fTo').value, box=$('advInfo');
+  if(!(kind==='settle'||kind==='refund')){ box.style.display='none'; return; }
+  box.style.display='block';
+  if(!adv[n]){ box.textContent = n ? 'No open advance found for “'+n+'”. Open advances: '+(advParties().join(', ')||'none loaded – open Settings › Save') : 'Say or pick whose advance (open: '+advParties().join(', ')+')'; return; }
+  const o=advOut(n), a=+$('fAmt').value||0;
+  box.textContent = 'Outstanding for '+n+': ₹'+inr(o)+(a? ' → after this ₹'+inr(Math.round((o-a)*100)/100) : '')+(a>o? '  ⚠ more than outstanding':'');
+}
 const curCats = () => kind==='receipt' ? rcats : Object.keys(catTypes);
 const $ = id => document.getElementById(id);
 
@@ -136,13 +161,17 @@ const $ = id => document.getElementById(id);
 function fillLists(){
   $('names').innerHTML = names.map(n=>`<option value="${esc(n)}">`).join('');
   $('cats').innerHTML = Object.keys(catTypes).map(n=>`<option value="${esc(n)}">`).join('');
+  $('advnames').innerHTML = advParties().map(n=>`<option value="${esc(n)}">`).join('');
   $('rcats').innerHTML = rcats.map(n=>`<option value="${esc(n)}">`).join('');
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function today(off=0){ const d=new Date(); d.setDate(d.getDate()+off); const z=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate()); }
 function setKind(k){ kind=k; document.querySelectorAll('#kindSeg button').forEach(b=>b.classList.toggle('sel', b.dataset.k===k));
   $('card').classList.toggle('rcpt', k==='receipt');
-  $('lblTo').textContent = k==='receipt' ? 'Received From' : k==='pending' ? 'Supplier (Paid To)' : 'Paid To';
+  $('card').classList.toggle('refund', k==='refund');
+  $('lblTo').textContent = k==='receipt' ? 'Received From' : k==='pending' ? 'Supplier (Paid To)' : (k==='settle'||k==='refund') ? 'Whose advance' : 'Paid To';
+  $('fTo').setAttribute('list', (k==='settle'||k==='refund') ? 'advnames' : 'names');
+  if(typeof showAdvInfo==='function') showAdvInfo();
   $('fCat').setAttribute('list', k==='receipt' ? 'rcats' : 'cats'); if(typeof markCat==='function') markCat(); }
 function status(t){ $('status').textContent=t; }
 function msg(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'bad'); }
@@ -181,7 +210,9 @@ function parse(text){
   const t = raw.toLowerCase().replace(/₹\s*/g,'rs ');
   const out = {};
   const t0 = t.trim();
-  out.kind = /^(advance)\b/.test(t0) ? 'advance'
+  out.kind = /^(advance\s+)?(settle|settled|settlement)\b/.test(t0) ? 'settle'
+           : /^(advance\s+)?(refund|refunded)\b/.test(t0) ? 'refund'
+           : /^(advance)\b/.test(t0) ? 'advance'
            : /^(pending|unpaid|bill)\b/.test(t0) ? 'pending'
            : /^(received|receive|receipt|got)\b(?!\s+by)/.test(t0) ? 'receipt'
            : /^(paid|pay)\b/.test(t0) ? 'payment'
@@ -207,6 +238,13 @@ function parse(text){
   out.cat = g2('\\bfor');
   const q = t.match(/\b(?:quantity|qty)\s*(\d+(?:\.\d+)?)\s*([a-z]+)?/);
   if(q){ out.qty = +q[1]; out.unit = q[2]||''; }
+  if(out.kind==='settle' || out.kind==='refund'){
+    out.full = /\b(full|complete|whole|entire|total|balance)\b/.test(t);
+    const who = g2('\\bof|\\bagainst|\\bwith') || out.to || g2('\\bfrom');
+    out.party = (who && (best(advParties(), who, 0.55))) || findParty(text);
+    out.who = who ? titleCase(who) : '';
+    if(out.full && out.party) out.amount = advOut(out.party);
+  }
   out.toMatch = best(names, out.to, 0.62) || (out.to ? titleCase(out.to) : '');
   out.recvMatch = out.recv ? (best(names, out.recv, 0.62) || titleCase(out.recv)) : out.toMatch;
   out.catMatch = best(out.kind==='receipt' ? rcats : Object.keys(catTypes), out.cat, 0.5);
@@ -224,6 +262,20 @@ function applyParse(p){
   }
   setKind(p.kind);
   $('fDate').value = today(p.dateOff);
+  if(p.kind==='settle' || p.kind==='refund'){
+    const a = adv[p.party] || {};
+    if(p.amount!=null) $('fAmt').value = p.amount;
+    $('fMethod').value = p.method;
+    $('fTo').value = p.party || p.who || '';
+    $('fCat').value = p.kind==='settle' ? (p.catMatch || (p.cat ? titleCase(p.cat) : (a.cat||''))) : (a.cat||'');
+    $('fType').value = (p.catMatch && catTypes[p.catMatch]) || a.type || 'Material';
+    $('fRecv').value = a.recv || p.party || '';
+    if(p.qty!=null){ $('fQty').value=p.qty; $('fUnit').value=p.unit; }
+    $('fNote').value = p.note;
+    $('fGst').value = p.gst || 'No'; if(p.pct!=null) $('fPct').value = [0,5,12,18,28].includes(p.pct) ? String(p.pct) : '18';
+    $('fInv').value = p.inv || ''; $('fInvDate').value = $('fDate').value;
+    markCat(); gstLine(); showAdvInfo(); return;
+  }
   if(p.amount!=null) $('fAmt').value = p.amount;
   $('fMethod').value = p.method;
   $('fTo').value = p.toMatch || '';
@@ -239,14 +291,20 @@ function applyParse(p){
 function problems(){
   const e=[];
   if(!(+$('fAmt').value>0)) e.push('amount');
-  if(!$('fTo').value.trim()) e.push(kind==='receipt' ? 'received from' : 'paid to');
-  if(!$('fCat').value.trim()) e.push('category');
+  if(!$('fTo').value.trim()) e.push(kind==='receipt' ? 'received from' : (kind==='settle'||kind==='refund') ? 'whose advance' : 'paid to');
+  else if((kind==='settle'||kind==='refund') && !(advOut($('fTo').value)>0)) e.push('an open advance for '+$('fTo').value);
+  if(!$('fCat').value.trim() && kind!=='refund') e.push('category');
   return e;
 }
-const isNewCat = () => { const c=$('fCat').value.trim(); return c!=='' && !curCats().includes(c) && !best(curCats(), c, 2); };
+const isNewCat = () => { const c=$('fCat').value.trim(); if(kind==='refund') return false;
+  if(kind==='settle' && adv[$('fTo').value] && norm(adv[$('fTo').value].cat)===norm(c)) return false; return c!=='' && !curCats().includes(c) && !best(curCats(), c, 2); };
 let newCatOk = '';
 const inr = n => Number(n).toLocaleString('en-IN');
 function readBack(){
+  if(kind==='settle'||kind==='refund'){ const o=advOut($('fTo').value), a=+$('fAmt').value;
+    return (kind==='settle' ? `Settle ${inr(a)} rupees against ${$('fTo').value}'s advance, for ${$('fCat').value}` : `Refund of ${inr(a)} rupees, ${$('fMethod').value}, from ${$('fTo').value}'s advance`) +
+      ($('fGst').value==='Yes' && kind==='settle' ? `, with ${$('fPct').value} percent GST` : '') + ($('fInv').value && kind==='settle' ? `, bill ${$('fInv').value}` : '') +
+      `. Outstanding after this, ${inr(Math.round((o-a)*100)/100)} rupees` + (a>o ? ', which is more than the advance' : '') + '. Save?'; }
   if(kind==='receipt') return `Received ${inr($('fAmt').value)} rupees, ${$('fMethod').value}, from ${$('fTo').value}, for ${$('fCat').value}` +
          ($('fInv').value ? `, invoice ${$('fInv').value}` : '') + ($('fDate').value!==today() ? `, dated ${$('fDate').value}` : '') + '. Save?';
   const k = kind==='advance' ? 'Advance of' : kind==='pending' ? 'Unpaid bill of' : 'Paid';
@@ -333,7 +391,9 @@ async function voiceFlow(){
     applyParse(bestP);
     const bad = problems();
     if(bad.length){
-      const t = 'I could not get the '+bad.join(' and ')+'. Please fix it on screen and press Save.';
+      const noAdv = bad.find(x=>x.startsWith('an open advance'));
+      const t = noAdv ? 'There is no open advance for '+$('fTo').value+'. Please check the name.'
+                      : 'I could not get the '+bad.join(' and ')+'. Please fix it on screen and press Save.';
       status(t); await speak(t); return;
     }
     if(isNewCat()){
@@ -372,6 +432,12 @@ function buildLine(){
   if(kind==='advance')   // serial,date,paidTo,type,particulars,kind,amount,method,gstStatus,gst%,gstAmt,base,invNo,invDate,qty,unit,receivedBy,notes
     return { col:'advances', f:['',d,to,type,cat,'Given',amt,meth,gs,gp,ga,g.yes?gb:'0',inv,inv?invd:'',q,u,recv,note] };
   // serial,date,particulars,method,amount,description,qty,unit,paidTo,invDate,invNo,gstStatus,gst%,gstAmt,base,type,receivedBy
+  if(kind==='settle'){ const a=adv[to]||{}, ty=type||a.type||'Material', rb=recv||a.recv||to;
+    return { col:'advances', f:['',d,to,ty,cat,'Settled',amt,meth,gs,gp,ga,gb,inv,inv?invd:'',q,u,rb,note],
+             extra:[{ col:'payments', f:['',d,cat,meth,amt,'Advance settled'+(note?' - '+note:''),q,u,to,invd,inv,gs,gp,ga,gb,ty,rb] }] }; }
+  if(kind==='refund'){ const a=adv[to]||{};
+    return { col:'advances', f:['',d,to,a.type||'',a.cat||cat,'Refunded',amt,meth,'','0','0','0','','','','',a.recv||to,note],
+             extra:[{ col:'receipts', f:['',d,'Advance Refund',meth,amt,'Advance refunded by '+to+(note?' - '+note:''),'','',to] }] }; }
   if(kind==='receipt')   // serial,date,particulars,method,amount,description,invDate,invNo,receivedFrom
     return { col:'receipts', f:['',d,cat,meth,amt,note,inv?invd:'',inv,to] };
   if(kind==='pending')   // invDate,invNo,particulars,qty,amount,description,paidTo,method,unit,gstStatus,gst%,gstAmt,base,type,receivedBy
@@ -380,23 +446,28 @@ function buildLine(){
 }
 async function save(byVoice){
   const bad=problems();
-  if(bad.length){ msg('Please fill: '+bad.join(', '), false); return; }
+  if(bad.length){ const noAdv = bad.find(x=>x.startsWith('an open advance'));
+    msg(noAdv ? 'There is no open advance for '+$('fTo').value+'. Open advances: '+(advParties().join(', ')||'none') : 'Please fill: '+bad.join(', '), false); return; }
   const cat=$('fCat').value.trim();
   if(isNewCat() && newCatOk!==cat){ newCatOk=cat;
     msg('“'+cat+'” is a new category (Type: '+$('fType').value+'). Tap Save again to add it — Excel will add it to your category list on the next sync.', false); return; }
-  const {col,f}=buildLine(), id=newId();
+  const built=buildLine(), {col,f}=built, id=newId();
   const invKey = (norm($('fTo').value)+'|'+norm($('fInv').value));
   const savedBills = LS.get('bills', {});
   if($('fInv').value && savedBills[invKey] && !confirmDup){ confirmDup=true;
     msg('This bill ('+$('fInv').value+') was already saved on '+savedBills[invKey]+'. Tap Save again only if you really want it twice.', false); return; }
   confirmDup=false;
-  const body = 'KEY\t'+cfg.key+'\nR\t'+col+'\t'+id+'\t0\t'+f.join('\t');
+  let body = 'KEY\t'+cfg.key+'\nR\t'+col+'\t'+id+'\t0\t'+f.join('\t');
+  (built.extra||[]).forEach((x,i)=>{ body += '\nR\t'+x.col+'\t'+id+'-'+(i+1)+'\t0\t'+x.f.join('\t'); });
   $('save').disabled=true; status('Saving…');
   try{
     const r = await fetch(cfg.url, { method:'POST', body, headers:{'Content-Type':'text/plain;charset=utf-8'} });
     const txt = await r.text();
     if(!txt.startsWith('OK')) throw new Error(txt.slice(0,120) || ('HTTP '+r.status));
-    const label = kind==='receipt' ? '₹'+inr($('fAmt').value)+' received from '+$('fTo').value+' saved.'
+    if(kind==='settle'||kind==='refund'){ const n=$('fTo').value; if(adv[n]){ adv[n].settled += +$('fAmt').value; LS.set('adv', adv); fillLists(); } }
+    const label = kind==='settle' ? '₹'+inr($('fAmt').value)+' settled against '+$('fTo').value+'’s advance (Payment + Advance History) saved.'
+                : kind==='refund' ? '₹'+inr($('fAmt').value)+' refunded from '+$('fTo').value+'’s advance (Receipt + Advance History) saved.'
+                : kind==='receipt' ? '₹'+inr($('fAmt').value)+' received from '+$('fTo').value+' saved.'
                 : (kind==='advance'?'Advance ':kind==='pending'?'Pending bill ':'')+'₹'+inr($('fAmt').value)+' to '+$('fTo').value+' saved.';
     msg(label+' Excel will pick it up on its next sync.', true);
     status('Saved. Tap the mic for the next entry.');
@@ -526,7 +597,7 @@ async function refreshFromSheet(){
   const r = await fetch(cfg.url+'?api=pull&key='+encodeURIComponent(cfg.key)+'&since=0&t='+Date.now());
   const txt = await r.text(); const lines = txt.replace(/\r/g,'').split('\n');
   if(!lines[0].startsWith('OK')) throw new Error(lines[0].slice(0,120));
-  const seen = new Set(names), typeCount = {};
+  const seen = new Set(names), typeCount = {}, newAdv = {};
   for(const ln of lines.slice(1)){
     const P = ln.split('\t');
     if(P[0]==='R' && P[4]!=='1'){
@@ -534,12 +605,17 @@ async function refreshFromSheet(){
       if(P[1]==='payments'){ [f[8],f[16]].forEach(n=>{ n=clean(n); if(n) seen.add(n); });
         const c=clean(f[2]), ty=clean(f[15]); if(c && ty){ typeCount[c]=typeCount[c]||{}; typeCount[c][ty]=(typeCount[c][ty]||0)+1; } }
       if(P[1]==='receipts'){ const n=clean(f[8]); if(n) seen.add(n); const c=clean(f[2]); if(c && !rcats.includes(c)) rcats.push(c); }
+      if(P[1]==='advances'){ const n=clean(f[2]); if(n){ const a = newAdv[n] || (newAdv[n]={given:0,settled:0,type:'',cat:'',recv:''});
+          const k=String(f[5]||''), amt=+f[6]||0;
+          if(/given/i.test(k)) a.given+=amt; else if(/settled|refund/i.test(k)) a.settled+=amt;
+          if(clean(f[3])) a.type=clean(f[3]); if(clean(f[4])) a.cat=clean(f[4]); if(clean(f[16])) a.recv=clean(f[16]); } }
       if(P[1]==='advances'){ [f[2],f[16]].forEach(n=>{ n=clean(n); if(n) seen.add(n); }); }
     }
     if(P[0]==='M' && P[1]==='particulars' && P[2]){ P[2].split('~').forEach(c=>{ c=clean(c); if(c && !/^(xyz|abc|dfe|dfg|fgh|uio|dsf|sdf)$/i.test(c) && !(c in catTypes)) catTypes[c]='Material'; }); }
   }
   for(const c in typeCount){ const t=Object.entries(typeCount[c]).sort((a,b)=>b[1]-a[1])[0][0]; catTypes[c]=t; }
   LS.set('rcats', rcats);
+  adv = newAdv; LS.set('adv', adv);
   names = Array.from(seen); LS.set('names', names.filter(x=>!DEFAULT_NAMES.includes(x)));
   LS.set('catTypes', catTypes); fillLists();
 }
@@ -559,6 +635,7 @@ $('mic').onclick = () => { if(stopListening) stopListening(); else voiceFlow(); 
 $('save').onclick = ()=>save(false);
 $('clear').onclick = clearForm;
 $('fCat').addEventListener('input', ()=>{ markCat(); if($('fCat').value in catTypes) $('fType').value=catTypes[$('fCat').value]; });
+['fAmt','fTo'].forEach(i=>{ $(i).addEventListener('input', ()=>showAdvInfo()); });
 ['fAmt','fGst','fPct'].forEach(i=>{ $(i).addEventListener('input', gstLine); $(i).addEventListener('change', gstLine); });
 document.querySelectorAll('#kindSeg button').forEach(b=> b.onclick=()=>setKind(b.dataset.k));
 fillLists(); clearForm();
