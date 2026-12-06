@@ -118,6 +118,7 @@
       <b>“Paid</b> 5,100 <b>cash / UPI / bank transfer / cheque to</b> &lt;name&gt; <b>for</b> &lt;category&gt;<b>, received by</b> &lt;name&gt;”<br>
       Optional: “<b>quantity</b> 10 bags”, “<b>with GST 18 percent</b>”, “<b>bill number</b> 245”, “<b>note</b> …”, “<b>yesterday</b>”. Start with “<b>advance</b>” for an advance.<br>
       <b>Bills:</b> tap “Upload bill”, pick the PDF, then say “for &lt;category&gt;, received by &lt;name&gt;”. It saves as an unpaid bill (Pending Payments); if you’ve already paid, tap “Payment” first.<br>
+      If something is missing (amount, name, category), it <b>asks you by voice</b> — just answer. For a <b>new category</b>, say <b>“yes”</b> to add it (then say Material / Labour / Service / Tools / Overhead), or say the correct category.<br>
       After the read-back, say <b>“yes”</b> (or haan / ho / save) to save, <b>“no”</b> to cancel.
     </div>
   </section>
@@ -376,6 +377,79 @@ function listenUntilFill(){
 const YES = /\b(yes|yeah|yep|haan|ha|han|ho|hoy|save|ok|okay|correct|right|theek|thik|done|confirm)\b/i;
 const NO  = /\b(no|nope|nahi|nahin|nako|cancel|wrong|stop|change)\b/i;
 
+/* ---------- voice follow-up questions ---------- */
+// Ask one question by voice and return what was heard (all alternatives), or null.
+async function ask(q, tries=2){
+  for(let i=0;i<tries;i++){
+    const say = i ? 'Sorry, I didn’t catch that. '+q : q;
+    status(say); await speak(say);
+    let alts=null;
+    try { alts = await listen(); } catch(e){ if(e.message==='not-allowed') throw e; alts=null; }
+    if(alts && alts.length && alts[0].trim()){
+      $('heard').textContent = '“'+alts[0]+'”';
+      if(/^\s*(cancel|cancel it|cancel entry)\s*$/i.test(alts[0])) throw new Error('cancelled');
+      return alts;
+    }
+  }
+  return null;
+}
+const firstOf = (alts, fn) => { for(const a of alts){ const v=fn(a); if(v!=null && v!=='') return v; } return null; };
+const stripLead = s => String(s).replace(/^\s*(it'?s|it is|its|for|to|from|of|the|category|paid to|received from|amount|rupees|rs)\s+/i,'').trim();
+function parseType(s){ const t=norm(s);
+  return /\bmaterial/.test(t) ? 'Material' : /\blabou?r/.test(t) ? 'Labour' : /\bservice/.test(t) ? 'Service'
+       : /\btool/.test(t) ? 'Tools' : /\bover ?head/.test(t) ? 'Overhead' : null; }
+
+// Ask, one at a time, for each required detail that is missing. Returns true when nothing is missing.
+async function fillMissing(){
+  for(let round=0; round<6; round++){
+    const bad = problems(); if(!bad.length) return true;
+    const f = bad[0];
+    if(f==='amount'){
+      const a = await ask('What is the amount?'); if(!a) return false;
+      const v = firstOf(a, x=>parseAmount(x.toLowerCase())); if(v>0){ $('fAmt').value=v; gstLine(); showAdvInfo(); }
+    } else if(f.startsWith('an open advance') || f==='whose advance'){
+      const q = f==='whose advance' ? 'Whose advance is it?' : 'There is no open advance for '+$('fTo').value+'. Whose advance is it?';
+      const a = await ask(q); if(!a) return false;
+      const p = firstOf(a, x=>best(advParties(), stripLead(x), 0.55) || findParty(x));
+      if(p){ $('fTo').value=p; const r=adv[p]||{}; if(!$('fCat').value && r.cat) $('fCat').value=r.cat; if(!$('fRecv').value) $('fRecv').value=r.recv||p; markCat(); showAdvInfo(); }
+    } else if(f==='paid to' || f==='received from'){
+      const q = kind==='receipt' ? 'Received from whom?' : kind==='pending' ? 'Which supplier is the bill from?' : 'Paid to whom?';
+      const a = await ask(q); if(!a) return false;
+      const n = firstOf(a, x=>best(names, stripLead(x), 0.62)) || titleCase(stripLead(a[0]));
+      if(n){ $('fTo').value=n; if(!$('fRecv').value && kind!=='receipt') $('fRecv').value=n; }
+    } else if(f==='category'){
+      const a = await ask('For which category?'); if(!a) return false;
+      const c = firstOf(a, x=>best(curCats(), stripLead(x), 0.5)) || titleCase(stripLead(a[0]));
+      if(c){ $('fCat').value=c; if(catTypes[c]) $('fType').value=catTypes[c]; markCat(); }
+    } else return false;
+  }
+  return !problems().length;
+}
+
+// A category not in the list: say yes to add it (and pick its type), or say the right one.
+async function confirmNewCat(){
+  let saidNo=false;
+  for(let round=0; round<3; round++){
+    if(!isNewCat()) return true;
+    const cat = $('fCat').value.trim();
+    const a = await ask(saidNo ? 'Okay. Which category is it?' : cat+' is a new category. Say yes to add it, or say the correct category.'); if(!a) return false;
+    if(YES.test(a[0]) && !NO.test(a[0])){
+      if(kind!=='receipt'){
+        const t = await ask('Is it Material, Labour, Service, Tools or Overhead?');
+        const ty = t ? firstOf(t, parseType) : null;
+        if(ty) $('fType').value = ty;
+      }
+      newCatOk = cat; return true;
+    }
+    const said = stripLead(a[0].replace(/^\s*(no|nahi|nako)\b[\s,]*/i,''));
+    saidNo=false;
+    if(!said){ saidNo=true; continue; }                      // just "no": ask which one
+    const m = firstOf(a, x=>best(curCats(), stripLead(x.replace(/^\s*(no|nahi|nako)\b[\s,]*/i,'')), 0.5));
+    $('fCat').value = m || titleCase(said); if(m && catTypes[m]) $('fType').value=catTypes[m]; markCat();
+  }
+  return !isNewCat();
+}
+
 let busy=false, confirmDup=false;
 async function voiceFlow(){
   if(busy) return; busy=true; $('msg').className='msg';
@@ -389,16 +463,15 @@ async function voiceFlow(){
     for(const a of alts){ const p=parse(a); const s=(p.amount?1:0)+(p.catMatch?1:0)+(p.toMatch?1:0); if(s>bestScore){bestScore=s; pick=a; bestP=p;} }
     $('heard').textContent = '“'+pick+'”';
     applyParse(bestP);
-    const bad = problems();
-    if(bad.length){
-      const noAdv = bad.find(x=>x.startsWith('an open advance'));
-      const t = noAdv ? 'There is no open advance for '+$('fTo').value+'. Please check the name.'
-                      : 'I could not get the '+bad.join(' and ')+'. Please fix it on screen and press Save.';
+    // anything missing: ask for it by voice
+    if(!(await fillMissing())){
+      const t = 'I still could not get the '+problems().join(' and ')+'. Please fix it on screen and press Save.';
       status(t); await speak(t); return;
     }
-    if(isNewCat()){
-      const t = $('fCat').value+' is a new category. Check it and press Save to add it.';
-      msg('“'+$('fCat').value+'” is not in your list. Check the spelling, then tap Save twice to add it as a new category.', false);
+    // new category: confirm it (and its type) by voice
+    if(isNewCat() && !(await confirmNewCat())){
+      const t = 'Please check the category on screen and press Save.';
+      msg('“'+$('fCat').value+'” is not in your list. Check it, then tap Save twice to add it as a new category.', false);
       status(t); await speak(t); return;
     }
     status('Confirm: '+readBack());
