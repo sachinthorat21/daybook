@@ -43,6 +43,12 @@
   .seg button { flex:1; padding:9px; border-radius:8px; border:1px solid #CDD3DB; background:#fff; font-size:14px; }
   .seg button.sel { background:var(--navy); color:#fff; border-color:var(--navy); }
   .card.rcpt .noRcpt { display:none; }
+  .card.pp > *:not(.ppKeep):not(#msg) { display:none !important; }
+  #ppBox { display:none; } .card.pp #ppBox { display:block; }
+  .ppSup { font-weight:700; color:var(--navy); margin:12px 0 4px; }
+  .ppBill { display:flex; align-items:center; gap:10px; padding:9px 10px; border:1px solid #CDD3DB; border-radius:8px; margin-bottom:6px; font-size:15px; }
+  .ppBill input { width:22px; height:22px; flex:none; }
+  #ppTotal { margin-top:10px; font-weight:700; }
   #mic.on::after { content:'Say “fill it” when done'; display:block; font-size:11px; font-weight:600; margin-top:4px; }
 </style>
 </head>
@@ -69,14 +75,22 @@
     <div id="heard"></div>
 
     <div class="card" id="card">
-      <label>Entry type</label>
-      <div class="seg" id="kindSeg">
+      <label class="ppKeep">Entry type</label>
+      <div class="seg ppKeep" id="kindSeg">
         <button data-k="payment" class="sel">Payment</button>
         <button data-k="advance">Advance</button>
         <button data-k="pending">Pending</button>
         <button data-k="receipt">Received</button>
         <button data-k="settle">Settle adv.</button>
         <button data-k="refund">Adv. refund</button>
+        <button data-k="paypend">Pay pending</button>
+      </div>
+      <div id="ppBox" class="ppKeep">
+        <div id="ppList" class="hint">Loading pending bills…</div>
+        <div class="row"><div><label>Paid on</label><input id="ppDate" type="date"></div>
+          <div><label>Method</label><select id="ppMethod"><option>Cash</option><option>Upi</option><option>Bank Transfer</option><option>Cheque</option></select></div></div>
+        <div id="ppTotal"></div>
+        <div class="actions"><button id="ppPay" style="background:var(--navy);color:#fff">Mark selected as paid</button></div>
       </div>
       <div class="row">
         <div><label>Date</label><input id="fDate" type="date"></div>
@@ -107,7 +121,7 @@
       <div id="gstLine" class="hint" style="margin-top:6px"></div>
       <label>Description / Notes</label><input id="fNote">
       <div class="actions"><button id="clear">Clear</button><button id="save">Save</button></div>
-      <div id="msg" class="msg"></div>
+      <div id="msg" class="msg ppKeep"></div>
     </div>
     <div class="hint">
       <b>Start</b> with <b>Paid</b>, <b>Advance given</b>, <b>Pending payment</b> or <b>Received</b>, speak freely (pauses are fine), and <b>end with “fill it”</b>. Say “cancel” to drop it.<br>
@@ -172,6 +186,8 @@ function today(off=0){ const d=new Date(); d.setDate(d.getDate()+off); const z=n
 function setKind(k){ kind=k; document.querySelectorAll('#kindSeg button').forEach(b=>b.classList.toggle('sel', b.dataset.k===k));
   $('card').classList.toggle('rcpt', k==='receipt');
   $('card').classList.toggle('refund', k==='refund');
+  $('card').classList.toggle('pp', k==='paypend');
+  if(k==='paypend' && typeof showPending==='function') showPending();
   $('lblTo').textContent = k==='receipt' ? 'Received From' : k==='pending' ? 'Supplier (Paid To)' : (k==='settle'||k==='refund') ? 'Whose advance' : 'Paid To';
   $('fTo').setAttribute('list', (k==='settle'||k==='refund') ? 'advnames' : 'names');
   if(typeof showAdvInfo==='function') showAdvInfo();
@@ -517,7 +533,7 @@ async function payPendingFlow(text, p){
   if(!(a && YES.test(a[0]) && !NO.test(a[0]))){ const m='Not saved.'; status(m+' Tap the mic to try again.'); await speak(m); return; }
   await savePendingPaid(sel, method, date, party);
 }
-async function savePendingPaid(sel, method, date, party){
+async function savePendingPaid(sel, method, date, party, byTap){
   const id = newId(); let body = 'KEY\t'+cfg.key;
   sel.forEach((b,i)=>{ const f=b.f.map(clean);
     // payment: serial,date,particulars,method,amount,description,qty,unit,paidTo,invDate,invNo,gstStatus,gst%,gstAmt,base,type,receivedBy
@@ -532,17 +548,44 @@ async function savePendingPaid(sel, method, date, party){
     const ids = new Set(sel.map(b=>b.id)); pend = pend.filter(b=>!ids.has(b.id)); LS.set('pend', pend);
     const total = sel.reduce((s,b)=>s+(+b.f[4]),0);
     msg('₹'+inr(total)+' paid to '+party+' ('+sel.length+' pending bill'+(sel.length>1?'s':'')+' cleared). Excel will move '+(sel.length>1?'them':'it')+' from Pending Payments to Payments on its next sync.', true);
-    status('Saved. Tap the mic for the next entry.'); await speak('Saved.');
+    status('Saved. Tap the mic for the next entry.');
+    if(byTap){ renderPending(); return; }
+    await speak('Saved.');
     setTimeout(()=>{ if(!busy){ const keep=$('msg').textContent; clearForm(); $('advInfo').style.display='none'; msg(keep,true); } }, 1500);
-  } catch(e){ msg('Not saved: '+e.message+'. Check internet and try again.', false); status('Not saved.'); await speak('Sorry, it was not saved. Please check the internet.'); }
+  } catch(e){ msg('Not saved: '+e.message+'. Check internet and try again.', false); status('Not saved.'); if(!byTap) await speak('Sorry, it was not saved. Please check the internet.'); }
 }
+
+/* ---------- Pay pending: tap list ---------- */
+let ppArm = '';
+function ppSelected(){ return Array.from(document.querySelectorAll('#ppList input:checked')).map(c=>pend.find(b=>b.id===c.dataset.id)).filter(Boolean); }
+function ppTotal(){ const s=ppSelected(), tot=s.reduce((a,b)=>a+(+b.f[4]),0); ppArm='';
+  $('ppTotal').textContent = s.length ? s.length+' bill'+(s.length>1?'s':'')+' selected · ₹'+inr(tot) : 'Tick the bills you paid.'; }
+function renderPending(){
+  const box=$('ppList'); if(!pend.length){ box.innerHTML='No pending bills found.'; $('ppTotal').textContent=''; return; }
+  box.className=''; box.innerHTML = pendParties().map(n=>'<div class="ppSup">'+esc(n)+'</div>'+billsOf(n).map(b=>{ const f=b.f.map(clean);
+    return '<label class="ppBill"><input type="checkbox" data-id="'+esc(b.id)+'"><span><b>₹'+inr(+f[4])+'</b> · '+esc(f[2]||'—')+(f[3]?' · '+esc(f[3])+' '+esc(f[8]):'')+(f[1]?' · bill '+esc(f[1]):'')+(f[0]?' · '+esc(f[0]):'')+'</span></label>'; }).join('')).join('');
+  box.querySelectorAll('input').forEach(c=>c.addEventListener('change', ppTotal)); ppTotal();
+}
+async function showPending(){
+  $('ppDate').value=today(); $('ppList').className='hint'; $('ppList').textContent='Loading pending bills…'; renderPending();
+  try { await refreshFromSheet(); } catch(e){}
+  if(kind==='paypend') renderPending();
+}
+$('ppPay').onclick = async ()=>{
+  const s=ppSelected(); if(!s.length){ msg('Tick at least one bill.', false); return; }
+  const tot=s.reduce((a,b)=>a+(+b.f[4]),0), key=s.map(b=>b.id).join(',')+'|'+$('ppMethod').value;
+  if(ppArm!==key){ ppArm=key; msg('Pay ₹'+inr(tot)+' ('+$('ppMethod').value+')? Tap “Mark selected as paid” again to confirm.', false); return; }
+  ppArm=''; $('ppPay').disabled=true;
+  try { await savePendingPaid(s, $('ppMethod').value, $('ppDate').value||today(), Array.from(new Set(s.map(b=>clean(b.f[6])))).join(', '), true); }
+  finally { $('ppPay').disabled=false; }
+};
 
 let busy=false, confirmDup=false;
 async function voiceFlow(){
   if(busy) return; busy=true; $('msg').className='msg';
   try{
     if(!cfg.key){ showSetup(true); throw new Error('Do the one-time setup first.'); }
-    status('Listening… start with Paid / Advance given / Pending payment / Received, and say “fill it” when done. (Tap the mic to finish.)');
+    status('Listening… start with Paid / Advance given / Pending payment / Pay pending / Received, and say “fill it” when done. (Tap the mic to finish.)');
     $('heard').textContent='';
     const alts = await listenUntilFill();
     // pick the alternative that parses best
