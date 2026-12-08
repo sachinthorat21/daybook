@@ -673,7 +673,9 @@ async function save(byVoice){
                 : kind==='refund' ? '₹'+inr($('fAmt').value)+' refunded from '+$('fTo').value+'’s advance (Receipt + Advance History) saved.'
                 : kind==='receipt' ? '₹'+inr($('fAmt').value)+' received from '+$('fTo').value+' saved.'
                 : (kind==='advance'?'Advance ':kind==='pending'?'Pending bill ':'')+'₹'+inr($('fAmt').value)+' to '+$('fTo').value+' saved.';
-    msg(label+' Excel will pick it up on its next sync.', true);
+    let billNote='';
+    if(bill && bill.file) billNote = await uploadBillPdf(bill.file, $('fTo').value, $('fInv').value);
+    msg(label+' Excel will pick it up on its next sync.'+billNote, true);
     status('Saved. Tap the mic for the next entry.');
     rememberName($('fTo').value); rememberName($('fRecv').value);
     if($('fInv').value){ savedBills[invKey]=today(); LS.set('bills', savedBills); }
@@ -688,6 +690,21 @@ async function save(byVoice){
   } finally { $('save').disabled=false; }
 }
 function rememberName(n){ n=clean(n); if(!n || names.includes(n)) return; names.push(n); LS.set('names', names.filter(x=>!DEFAULT_NAMES.includes(x))); fillLists(); }
+
+/* ---------- keep the bill PDF: Google Drive "Daybook Bills" → Excel's Bills folder ---------- */
+const billSafe = s => String(s||'').replace(/[\\\/:*?"<>|\t\r\n]+/g,'-').replace(/-{2,}/g,'-').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'');
+function fileB64(file){ return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=()=>rej(r.error); r.readAsDataURL(file); }); }
+async function uploadBillPdf(file, party, inv){
+  if(!billSafe(inv)) return ' The PDF was not stored because the bill has no invoice number.';
+  const name = billSafe(party)+' - '+billSafe(inv)+'.pdf';
+  try{
+    status('Storing the bill PDF…');
+    const body = 'BILL\t'+cfg.key+'\t'+name+'\n'+await fileB64(file);
+    const r = await fetch(cfg.url, { method:'POST', body, headers:{'Content-Type':'text/plain;charset=utf-8'} });
+    const txt = await r.text(); if(!txt.startsWith('OK')) throw new Error(txt.slice(0,100));
+    return ' Bill PDF stored as “'+name+'”; it will be in the Bills folder and linked to the invoice number after Excel syncs.';
+  } catch(e){ return ' But the bill PDF could not be stored ('+e.message+'). Save the PDF into the Bills folder yourself.'; }
+}
 
 /* ---------- reading a PDF bill ---------- */
 // Bill reader shared by the Daybook page (browser) and the local test (node).
@@ -778,7 +795,7 @@ async function readBill(file){
   if(items.filter(i=>i.str.trim()).length<20){ msg('This PDF is a scanned picture, so its text can’t be read. Fill it by voice instead.', false); status(''); return; }
   const b = parseBill(items, OWN_GSTIN);
   if(!(b.total>0)){ msg('Could not find the bill total. Please fill the amount yourself.', false); }
-  clearForm(); bill=b;
+  clearForm(); bill=b; bill.file=file;
   const sup = (LS.get('suppliers',{}))[b.gstin] || {};
   setKind('pending');
   $('fAmt').value = b.total>0 ? Math.round(b.total) : '';
