@@ -165,7 +165,7 @@ function findParty(text){
 }
 function showAdvInfo(){
   const n=$('fTo').value, box=$('advInfo');
-  if(!(kind==='settle'||kind==='refund')){ box.style.display='none'; return; }
+  if(!(kind==='settle'||kind==='refund')){ box.style.display='none'; if(typeof showSplit==='function') showSplit(); return; }
   box.style.display='block';
   if(!adv[n]){ box.textContent = n ? 'No open advance found for “'+n+'”. Open advances: '+(advParties().join(', ')||'none loaded – open Settings › Save') : 'Say or pick whose advance (open: '+advParties().join(', ')+')'; return; }
   const o=advOut(n), a=+$('fAmt').value||0;
@@ -661,7 +661,13 @@ async function save(byVoice){
   if($('fInv').value && savedBills[invKey] && !confirmDup){ confirmDup=true;
     msg('This bill ('+$('fInv').value+') was already saved on '+savedBills[invKey]+'. Tap Save again only if you really want it twice.', false); return; }
   confirmDup=false;
-  let body = 'KEY\t'+cfg.key+'\nR\t'+col+'\t'+id+'\t0\t'+f.join('\t');
+  let body = 'KEY\t'+cfg.key, nItems=0;
+  if(splitOn()){ const keep=['fAmt','fQty','fUnit','fNote'].map(i=>$(i).value);
+    bill.lines.forEach((x,i)=>{ $('fAmt').value=x.amount; $('fQty').value=x.qty; $('fUnit').value=x.unit;
+      $('fNote').value = x.desc + (keep[3] ? ' - '+keep[3] : '');
+      const one=buildLine(); body += '\nR\t'+one.col+'\t'+id+(i?'-i'+i:'')+'\t0\t'+one.f.join('\t'); });
+    ['fAmt','fQty','fUnit','fNote'].forEach((i,k)=>$(i).value=keep[k]); nItems=bill.lines.length;
+  } else body += '\nR\t'+col+'\t'+id+'\t0\t'+f.join('\t');
   (built.extra||[]).forEach((x,i)=>{ body += '\nR\t'+x.col+'\t'+id+'-'+(i+1)+'\t0\t'+x.f.join('\t'); });
   $('save').disabled=true; status('Saving…');
   try{
@@ -672,7 +678,7 @@ async function save(byVoice){
     const label = kind==='settle' ? '₹'+inr($('fAmt').value)+' settled against '+$('fTo').value+'’s advance (Payment + Advance History) saved.'
                 : kind==='refund' ? '₹'+inr($('fAmt').value)+' refunded from '+$('fTo').value+'’s advance (Receipt + Advance History) saved.'
                 : kind==='receipt' ? '₹'+inr($('fAmt').value)+' received from '+$('fTo').value+' saved.'
-                : (kind==='advance'?'Advance ':kind==='pending'?'Pending bill ':'')+'₹'+inr($('fAmt').value)+' to '+$('fTo').value+' saved.';
+                : (kind==='advance'?'Advance ':kind==='pending'?'Pending bill ':'')+'₹'+inr($('fAmt').value)+' to '+$('fTo').value+' saved'+(nItems?' as '+nItems+' entries (one per item)':'')+'.';
     let billNote='';
     if(bill && bill.file) billNote = await uploadBillPdf(bill.file, $('fTo').value, $('fInv').value);
     msg(label+' Excel will pick it up on its next sync.'+billNote, true);
@@ -690,6 +696,19 @@ async function save(byVoice){
   } finally { $('save').disabled=false; }
 }
 function rememberName(n){ n=clean(n); if(!n || names.includes(n)) return; names.push(n); LS.set('names', names.filter(x=>!DEFAULT_NAMES.includes(x))); fillLists(); }
+
+/* ---------- a bill with several items → one entry per item ---------- */
+function splitBill(b){                       // rupee amount per item: bill total shared by taxable value, last item takes the rounding
+  const tot=Math.round(b.total), s=b.lines.reduce((a,x)=>a+x.taxable,0); let used=0;
+  b.lines.forEach((x,i)=>{ x.amount = i<b.lines.length-1 ? Math.round(tot*x.taxable/s) : tot-used; used+=x.amount; });
+}
+const splitOn = () => !!(bill && bill.lines && bill.lines.length>1 && Math.round(+$('fAmt').value)===Math.round(bill.total) && ['pending','payment','advance'].includes(kind));
+function showSplit(){
+  const box=$('advInfo'); if(!splitOn()) return;
+  box.style.display='block';
+  box.textContent = 'This bill has '+bill.lines.length+' items. It will be saved as '+bill.lines.length+' entries with the same bill number: '+
+    bill.lines.map(x=>x.desc+(x.qty?' – '+x.qty+' '+x.unit:'')+' – ₹'+inr(x.amount)).join('; ')+'. (Change the amount to save it as one entry.)';
+}
 
 /* ---------- keep the bill PDF: Google Drive "Daybook Bills" → Excel's Bills folder ---------- */
 const billSafe = s => String(s||'').replace(/[\\\/:*?"<>|\t\r\n]+/g,'-').replace(/-{2,}/g,'-').replace(/\s+/g,' ').trim().replace(/[. ]+$/,'');
@@ -764,8 +783,33 @@ function parseBill(items, ownGstin){
   // items: numbered lines under "Description of Goods"
   const start=rows.findIndex(r=>/Description\s+of\s+(Goods|Services)/i.test(r.text)), names=[];
   if(start>=0) for(const r of rows.slice(start+1)){ if(/^\s*(Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
-    const m=r.text.match(/^\s*(\d{1,3})\s+([A-Za-z][A-Za-z .\/&]+?)(?:\s*-\s*\d|\s{2,}|$)/); if(m) names.push(m[2].replace(/\s+/g,' ').trim()); }
+    const m=r.text.match(/^\s*(\d{1,3})\s+([A-Za-z][A-Za-z0-9 .\/&\-]*?)(?=\s+\d{4,8}\b|\s+[\d,]+\.\d+|\s{2,}|$)/); if(m) names.push(m[2].replace(/\s+/g,' ').replace(/[\s\-]+$/,'').trim()); }
   out.items=names.length;
+  // quantity + unit: from the "Total 46.00 cub" line, else the item lines when they share one unit
+  const UNIT = '(cu\\.?\\s*m(?:tr|eter|etre)?s?|cub(?:ic)?|cum|m3|nos?\\.?|numbers?|pcs|pieces?|bags?|kgs?|mt|tonn?e?s?|brass|sq\\.?\\s*f(?:ee)?t|sqft|sft|rmt|r\\.?m\\.?|ltrs?|litres?|box(?:es)?|sets?|units?|trips?)';
+  const QU = new RegExp('(\\d[\\d,]*(?:\\.\\d+)?)\\s*'+UNIT+'(?![a-z])', 'i');
+  const normU = u => { u=u.toLowerCase().replace(/[\s.]/g,'');
+    return /^(cum|cub|cubic|m3|cum?t?r?|cumeter|cumetre|cumeters|cumetres)/.test(u)||/^cu/.test(u) ? 'cum' : /^(no|nos|number|numbers|pcs|piece|pieces)$/.test(u) ? 'nos'
+         : /^bag/.test(u) ? 'bags' : /^kg/.test(u) ? 'kg' : /^(mt|ton|tons|tonne|tonnes)$/.test(u) ? 'MT' : /^sq|^sft/.test(u) ? 'sqft'
+         : /^(rmt|rm)$/.test(u) ? 'rmt' : /^l/.test(u) ? 'ltr' : /^box/.test(u) ? 'box' : /^set/.test(u) ? 'set' : /^trip/.test(u) ? 'trip' : u; };
+  const totRow = rows.find(r=>/^\s*Total\b/i.test(r.text) && QU.test(r.text.replace(/^\s*Total\b/i,'')));
+  if(totRow){ const m=totRow.text.replace(/^\s*Total\b/i,'').match(QU); out.qty=BILL_NUM(m[1]); out.unit=normU(m[2]); }
+  else if(start>=0){ let sum=0, unit='', mixed=false;
+    for(const r of rows.slice(start+1)){ if(/^\s*(Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
+      if(!/^\s*\d{1,3}\s+[A-Za-z]/.test(r.text)) continue;
+      const m=r.text.replace(/^\s*\d{1,3}\s+/,'').match(QU); if(!m) continue;
+      const u=normU(m[2]); if(unit && u!==unit) mixed=true; unit=unit||u; sum+=BILL_NUM(m[1]); }
+    if(sum>0 && !mixed){ out.qty=Math.round(sum*1000)/1000; out.unit=unit; } }
+  // each item with its own quantity and amount (used to save one entry per item)
+  if(start>=0){ const L=[];
+    for(const r of rows.slice(start+1)){ if(/^\s*(Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
+      const m=r.text.match(/^\s*(\d{1,3})\s+([A-Za-z][A-Za-z0-9 .\/&\-]*?)(?=\s+\d{4,8}\b|\s+[\d,]+\.\d+|\s{2,}|$)/); if(!m) continue;
+      const rest=r.text.slice(m[0].length), q=rest.match(QU), money=rest.match(/[\d,]+\.\d{2}/g);
+      if(!money) continue;
+      L.push({ desc:m[2].replace(/\s+/g,' ').replace(/[\s\-]+$/,'').trim(), qty:q?BILL_NUM(q[1]):'', unit:q?normU(q[2]):'', taxable:BILL_NUM(money[money.length-1]) }); }
+    const s=L.reduce((a,x)=>a+x.taxable,0), base=!isNaN(out.taxable)?out.taxable:(out.total-(out.tax||0));
+    if(L.length>1 && s>0 && Math.abs(s-base)<=Math.max(2, base*0.001)) out.lines=L;
+  }
   out.desc = names.length ? Array.from(new Set(names)).slice(0,4).join(', ')+(names.length>1?` (${names.length} items)`:'') : '';
   return out;
 }
@@ -805,9 +849,11 @@ async function readBill(file){
   $('fInv').value = b.inv||''; $('fInvDate').value = b.date||today();
   $('fGst').value = b.tax>0 ? 'Yes' : 'No'; if(b.rate) $('fPct').value=String(b.rate);
   $('fNote').value = b.desc||'';
+  if(b.qty>0){ $('fQty').value=b.qty; $('fUnit').value=b.unit||''; }
+  if(b.lines){ splitBill(b); $('fQty').value=''; $('fUnit').value=''; $('fNote').value=''; showSplit(); }
   markCat(); gstLine();
   const miss = [!$('fCat').value&&'category', !$('fRecv').value&&'received by'].filter(Boolean);
-  status('Bill read: '+$('fTo').value+' · ₹'+inr($('fAmt').value)+(b.rate?' · GST '+b.rate+'%':'')+'. '+
+  status('Bill read: '+$('fTo').value+' · ₹'+inr($('fAmt').value)+(b.qty>0?' · '+b.qty+' '+(b.unit||''):'')+(b.rate?' · GST '+b.rate+'%':'')+'. '+
     (miss.length ? 'Tap the mic and say “for <category>, received by <name>”, or type it.' : 'Check and press Save.'));
   if(b.taxable>0 && b.tax>0) $('gstLine').textContent = `Bill: taxable ₹${inr(b.taxable)} + GST ₹${inr(b.tax)} = ₹${inr(Math.round(b.total))}`;
 }
