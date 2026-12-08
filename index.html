@@ -65,7 +65,7 @@
       <label id="billBtn" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#fff;border:1px solid #CDD3DB;font-size:15px;color:var(--navy);font-weight:600">📄 Upload bill (PDF)
         <input id="billFile" type="file" accept="application/pdf,image/*" style="display:none"></label>
     </div>
-    <div id="status">Start with Paid / Advance given / Pending payment / Received / Settle advance / Advance refund … and end with “fill it”</div>
+    <div id="status">Start with Paid / Advance given / Pending payment / Pay pending / Received / Settle advance / Advance refund … and end with “fill it”</div>
     <div id="heard"></div>
 
     <div class="card" id="card">
@@ -113,6 +113,7 @@
       <b>Start</b> with <b>Paid</b>, <b>Advance given</b>, <b>Pending payment</b> or <b>Received</b>, speak freely (pauses are fine), and <b>end with “fill it”</b>. Say “cancel” to drop it.<br>
       Received: “<b>Received</b> 5 lakh bank transfer <b>from</b> Mr A M Ramshe <b>for</b> Payment Against Invoice, invoice LSI-2 … fill it”.<br>
       Settle: “<b>Settle advance</b> 25000 <b>of</b> Iqbal <b>for</b> Steel Column, bill 77 … fill it” (say “<b>full</b>” to settle the whole balance).<br>
+      Pay a pending bill: “<b>Pay pending</b> Padmavati Traders, <b>both</b> bills, cash … fill it” (or say the amount instead of “both”).<br>
       Refund: “<b>Advance refund</b> 5300 bank transfer <b>from</b> Gomtesh Steel … fill it”.<br>
       Key words (any order):<br>
       <b>“Paid</b> 5,100 <b>cash / UPI / bank transfer / cheque to</b> &lt;name&gt; <b>for</b> &lt;category&gt;<b>, received by</b> &lt;name&gt;”<br>
@@ -138,6 +139,7 @@ let catTypes = Object.assign({}, CAT_TYPES, LS.get('catTypes', {}));
 let names = Array.from(new Set(DEFAULT_NAMES.concat(LS.get('names', []))));
 let kind = 'payment';
 let rcats = Array.from(new Set(['Advance','Advance Refund','Payment Against Invoice'].concat(LS.get('rcats', []))));
+let pend = LS.get('pend', []);         // open pending bills from the sheet: [{id, f}]
 let adv = LS.get('adv', {});            // party -> {given, settled, type, cat, recv}
 const advOut = n => adv[n] ? Math.round((adv[n].given - adv[n].settled)*100)/100 : 0;
 const advParties = () => Object.keys(adv).filter(n => advOut(n) > 0);
@@ -211,7 +213,8 @@ function parse(text){
   const t = raw.toLowerCase().replace(/₹\s*/g,'rs ');
   const out = {};
   const t0 = t.trim();
-  out.kind = /^(advance\s+)?(settle|settled|settlement)\b/.test(t0) ? 'settle'
+  out.kind = /^((pay|paid|clear|cleared)\s+(the\s+)?pending|pending\s+(bills?\s+|payments?\s+)?(paid|cleared))\b/.test(t0) ? 'paypend'
+           : /^(advance\s+)?(settle|settled|settlement)\b/.test(t0) ? 'settle'
            : /^(advance\s+)?(refund|refunded)\b/.test(t0) ? 'refund'
            : /^(advance)\b/.test(t0) ? 'advance'
            : /^(pending|unpaid|bill)\b/.test(t0) ? 'pending'
@@ -450,6 +453,90 @@ async function confirmNewCat(){
   return !isNewCat();
 }
 
+/* ---------- pay pending bills by voice ---------- */
+// "Pay pending Padmavati Traders, both bills, cash … fill it"
+function pickFrom(list, text, min){
+  const T = norm(text).split(' '); let top=null, sc=0;
+  for(const p of list){ const w = norm(p).split(' ').length;
+    for(let k=Math.max(1,w-1); k<=w+1; k++) for(let i=0;i+k<=T.length;i++){ const v = dice(T.slice(i,i+k).join(' '), p); if(v>sc){ sc=v; top=p; } } }
+  return sc>=(min||0.6) ? top : null;
+}
+const pendParties = () => Array.from(new Set(pend.map(b=>clean(b.f[6])).filter(Boolean)));
+const billsOf = n => pend.filter(b=>norm(b.f[6])===norm(n));
+const billWord = b => inr(+b.f[4])+' rupees'+(clean(b.f[2])?' for '+clean(b.f[2]):'')+(clean(b.f[1])?', bill '+clean(b.f[1]):'');
+function chooseBills(bills, text){
+  const t = String(text).toLowerCase();
+  if(/\b(all|both|every|everything|total|full|whole|sagle|donhi|dono)\b/.test(t)) return bills.slice();
+  const inv = (t.match(/\b(?:bill|invoice)\s*(?:number|no\.?|num)?\s*([a-z0-9\/\-]+)/)||[])[1];
+  if(inv){ const m=bills.filter(b=>norm(b.f[1])===norm(inv)); if(m.length) return m; }
+  const nums = Array.from(t.replace(/\b(?:bill|invoice)\s*(?:number|no\.?|num)?\s*[a-z0-9\/\-]+/g,' ').matchAll(/\d[\d,]*(?:\.\d+)?/g)).map(m=>+m[0].replace(/,/g,'')).filter(n=>n>0);
+  if(nums.length){
+    const total = bills.reduce((s,b)=>s+(+b.f[4]),0);
+    if(nums.some(n=>Math.abs(n-total)<1)) return bills.slice();
+    const used=new Set(), sel=[];
+    nums.forEach(n=>{ const b=bills.find(x=>!used.has(x.id) && Math.abs(+x.f[4]-n)<1); if(b){ used.add(b.id); sel.push(b); } });
+    if(sel.length) return sel;
+  }
+  return bills.length===1 ? bills.slice() : null;
+}
+async function payPendingFlow(text, p){
+  status('Loading your pending bills…');
+  try { await refreshFromSheet(); } catch(e){}
+  if(!pend.length){ const m='There are no pending bills in the Day Book.'; status(m); await speak(m); return; }
+  setKind('payment');
+  // whose bills
+  let party = pickFrom(pendParties(), text.replace(/^\s*\S+\s+(the\s+)?pending\b/i,' '), 0.6);
+  for(let i=0; !party && i<2; i++){
+    const a = await ask('Whose pending bill? '+(i ? 'Pending bills are with '+pendParties().join(', ')+'.' : '')); if(!a) break;
+    party = firstOf(a, x=>pickFrom(pendParties(), x, 0.55) || best(pendParties(), stripLead(x), 0.55));
+  }
+  if(!party){ const m='I could not find that supplier among the pending bills.'; status(m); await speak(m); return; }
+  const bills = billsOf(party);
+  // which bills
+  let sel = chooseBills(bills, text);
+  if(!sel){
+    const a = await ask(party+' has '+bills.length+' pending bills: '+bills.map(billWord).join('; ')+'. Say all, or say the amount.');
+    sel = a ? firstOf(a, x=>chooseBills(bills, x)) : null;
+  }
+  if(!sel || !sel.length){ const m='I could not tell which bill to pay. Nothing was saved.'; status(m); await speak(m); return; }
+  // how paid
+  let method = p.methodSaid ? p.method : null;
+  if(!method){
+    const a = await ask('Paid by cash, UPI, bank transfer or cheque?');
+    const pm = a ? parse('paid '+a[0]) : null; method = pm && pm.methodSaid ? pm.method : 'Cash';
+  }
+  const date = today(p.dateOff), total = sel.reduce((s,b)=>s+(+b.f[4]),0);
+  $('fTo').value = party; $('fAmt').value = total; $('fMethod').value = method; $('fDate').value = date;
+  $('fCat').value = Array.from(new Set(sel.map(b=>clean(b.f[2])))).join(', '); $('fNote').value = 'Pending bill paid';
+  const box=$('advInfo'); box.style.display='block';
+  box.textContent = 'Paying '+sel.length+' pending bill'+(sel.length>1?'s':'')+' of '+party+': '+sel.map(b=>'₹'+inr(+b.f[4])+(clean(b.f[2])?' ('+clean(b.f[2])+')':'')).join(' + ')+' = ₹'+inr(total);
+  const rb = 'Pay '+(sel.length>1 ? sel.length+' pending bills of '+party+', '+sel.map(b=>inr(+b.f[4])).join(' and ')+', total '+inr(total)+' rupees'
+                                  : 'the pending bill of '+party+', '+billWord(sel[0]))+', '+method+(date!==today()?', dated '+date:'')+'. Save?';
+  status('Confirm: '+rb);
+  const a = await ask(rb, 1);
+  if(!(a && YES.test(a[0]) && !NO.test(a[0]))){ const m='Not saved.'; status(m+' Tap the mic to try again.'); await speak(m); return; }
+  await savePendingPaid(sel, method, date, party);
+}
+async function savePendingPaid(sel, method, date, party){
+  const id = newId(); let body = 'KEY\t'+cfg.key;
+  sel.forEach((b,i)=>{ const f=b.f.map(clean);
+    // payment: serial,date,particulars,method,amount,description,qty,unit,paidTo,invDate,invNo,gstStatus,gst%,gstAmt,base,type,receivedBy
+    const pay = ['',date,f[2],method,f[4],(f[5]?f[5]+' - ':'')+'pending bill paid',f[3],f[8],f[6],f[0],f[1],f[9],f[10],f[11],f[12],f[13],f[14]||f[6]];
+    body += '\nR\tpayments\t'+id+'-'+(i+1)+'\t0\t'+pay.join('\t');
+    body += '\nR\tpending\t'+b.id+'\t1\t'+f.join('\t');          // remove the bill from Pending Payments
+  });
+  status('Saving…');
+  try{
+    const r = await fetch(cfg.url, { method:'POST', body, headers:{'Content-Type':'text/plain;charset=utf-8'} });
+    const txt = await r.text(); if(!txt.startsWith('OK')) throw new Error(txt.slice(0,120) || ('HTTP '+r.status));
+    const ids = new Set(sel.map(b=>b.id)); pend = pend.filter(b=>!ids.has(b.id)); LS.set('pend', pend);
+    const total = sel.reduce((s,b)=>s+(+b.f[4]),0);
+    msg('₹'+inr(total)+' paid to '+party+' ('+sel.length+' pending bill'+(sel.length>1?'s':'')+' cleared). Excel will move '+(sel.length>1?'them':'it')+' from Pending Payments to Payments on its next sync.', true);
+    status('Saved. Tap the mic for the next entry.'); await speak('Saved.');
+    setTimeout(()=>{ if(!busy){ const keep=$('msg').textContent; clearForm(); $('advInfo').style.display='none'; msg(keep,true); } }, 1500);
+  } catch(e){ msg('Not saved: '+e.message+'. Check internet and try again.', false); status('Not saved.'); await speak('Sorry, it was not saved. Please check the internet.'); }
+}
+
 let busy=false, confirmDup=false;
 async function voiceFlow(){
   if(busy) return; busy=true; $('msg').className='msg';
@@ -462,6 +549,7 @@ async function voiceFlow(){
     let pick = alts[0], bestScore=-1, bestP=null;
     for(const a of alts){ const p=parse(a); const s=(p.amount?1:0)+(p.catMatch?1:0)+(p.toMatch?1:0); if(s>bestScore){bestScore=s; pick=a; bestP=p;} }
     $('heard').textContent = '“'+pick+'”';
+    if(bestP.kind==='paypend'){ await payPendingFlow(pick, bestP); return; }
     applyParse(bestP);
     // anything missing: ask for it by voice
     if(!(await fillMissing())){
@@ -670,13 +758,14 @@ async function refreshFromSheet(){
   const r = await fetch(cfg.url+'?api=pull&key='+encodeURIComponent(cfg.key)+'&since=0&t='+Date.now());
   const txt = await r.text(); const lines = txt.replace(/\r/g,'').split('\n');
   if(!lines[0].startsWith('OK')) throw new Error(lines[0].slice(0,120));
-  const seen = new Set(names), typeCount = {}, newAdv = {};
+  const seen = new Set(names), typeCount = {}, newAdv = {}, newPend = [];
   for(const ln of lines.slice(1)){
     const P = ln.split('\t');
     if(P[0]==='R' && P[4]!=='1'){
       const f=P.slice(5);
       if(P[1]==='payments'){ [f[8],f[16]].forEach(n=>{ n=clean(n); if(n) seen.add(n); });
         const c=clean(f[2]), ty=clean(f[15]); if(c && ty){ typeCount[c]=typeCount[c]||{}; typeCount[c][ty]=(typeCount[c][ty]||0)+1; } }
+      if(P[1]==='pending' && P[2] && +f[4]>0) newPend.push({ id:P[2], f });
       if(P[1]==='receipts'){ const n=clean(f[8]); if(n) seen.add(n); const c=clean(f[2]); if(c && !rcats.includes(c)) rcats.push(c); }
       if(P[1]==='advances'){ const n=clean(f[2]); if(n){ const a = newAdv[n] || (newAdv[n]={given:0,settled:0,type:'',cat:'',recv:''});
           const k=String(f[5]||''), amt=+f[6]||0;
@@ -689,6 +778,7 @@ async function refreshFromSheet(){
   for(const c in typeCount){ const t=Object.entries(typeCount[c]).sort((a,b)=>b[1]-a[1])[0][0]; catTypes[c]=t; }
   LS.set('rcats', rcats);
   adv = newAdv; LS.set('adv', adv);
+  pend = newPend; LS.set('pend', pend);
   names = Array.from(seen); LS.set('names', names.filter(x=>!DEFAULT_NAMES.includes(x)));
   LS.set('catTypes', catTypes); fillLists();
 }
