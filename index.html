@@ -187,7 +187,7 @@ function setKind(k){ kind=k; document.querySelectorAll('#kindSeg button').forEac
   $('card').classList.toggle('rcpt', k==='receipt');
   $('card').classList.toggle('refund', k==='refund');
   $('card').classList.toggle('pp', k==='paypend');
-  if(k==='paypend' && typeof showPending==='function') showPending();
+  if(k==='paypend' && !ppVoice && typeof showPending==='function') showPending();
   $('lblTo').textContent = k==='receipt' ? 'Received From' : k==='pending' ? 'Supplier (Paid To)' : (k==='settle'||k==='refund') ? 'Whose advance' : 'Paid To';
   $('fTo').setAttribute('list', (k==='settle'||k==='refund') ? 'advnames' : 'names');
   if(typeof showAdvInfo==='function') showAdvInfo();
@@ -499,7 +499,6 @@ async function payPendingFlow(text, p){
   status('Loading your pending bills…');
   try { await refreshFromSheet(); } catch(e){}
   if(!pend.length){ const m='There are no pending bills in the Day Book.'; status(m); await speak(m); return; }
-  setKind('payment');
   // whose bills
   let party = pickFrom(pendParties(), text.replace(/^\s*\S+\s+(the\s+)?pending\b/i,' '), 0.6);
   for(let i=0; !party && i<2; i++){
@@ -522,15 +521,16 @@ async function payPendingFlow(text, p){
     const pm = a ? parse('paid '+a[0]) : null; method = pm && pm.methodSaid ? pm.method : 'Cash';
   }
   const date = today(p.dateOff), total = sel.reduce((s,b)=>s+(+b.f[4]),0);
-  $('fTo').value = party; $('fAmt').value = total; $('fMethod').value = method; $('fDate').value = date;
-  $('fCat').value = Array.from(new Set(sel.map(b=>clean(b.f[2])))).join(', '); $('fNote').value = 'Pending bill paid';
-  const box=$('advInfo'); box.style.display='block';
-  box.textContent = 'Paying '+sel.length+' pending bill'+(sel.length>1?'s':'')+' of '+party+': '+sel.map(b=>'₹'+inr(+b.f[4])+(clean(b.f[2])?' ('+clean(b.f[2])+')':'')).join(' + ')+' = ₹'+inr(total);
+  // show the bills on the Pay pending tab (never on the normal form, so Save there can't make one combined entry)
+  ppVoice=true; setKind('paypend'); ppVoice=false; renderPending();
+  const ids=new Set(sel.map(b=>b.id));
+  document.querySelectorAll('#ppList input').forEach(c=>{ c.checked = ids.has(c.dataset.id); });
+  $('ppMethod').value = method; $('ppDate').value = date; ppTotal();
   const rb = 'Pay '+(sel.length>1 ? sel.length+' pending bills of '+party+', '+sel.map(b=>inr(+b.f[4])).join(' and ')+', total '+inr(total)+' rupees'
                                   : 'the pending bill of '+party+', '+billWord(sel[0]))+', '+method+(date!==today()?', dated '+date:'')+'. Save?';
   status('Confirm: '+rb);
-  const a = await ask(rb, 1);
-  if(!(a && YES.test(a[0]) && !NO.test(a[0]))){ const m='Not saved.'; status(m+' Tap the mic to try again.'); await speak(m); return; }
+  const a = await ask(rb, 2);
+  if(!(a && YES.test(a[0]) && !NO.test(a[0]))){ const m='Not saved.'; status(m+' The bills are ticked below: check them and tap “Mark selected as paid”, or tap the mic to try again.'); await speak(m); return; }
   await savePendingPaid(sel, method, date, party);
 }
 async function savePendingPaid(sel, method, date, party, byTap){
@@ -556,7 +556,7 @@ async function savePendingPaid(sel, method, date, party, byTap){
 }
 
 /* ---------- Pay pending: tap list ---------- */
-let ppArm = '';
+let ppArm = '', ppVoice = false;
 function ppSelected(){ return Array.from(document.querySelectorAll('#ppList input:checked')).map(c=>pend.find(b=>b.id===c.dataset.id)).filter(Boolean); }
 function ppTotal(){ const s=ppSelected(), tot=s.reduce((a,b)=>a+(+b.f[4]),0); ppArm='';
   $('ppTotal').textContent = s.length ? s.length+' bill'+(s.length>1?'s':'')+' selected · ₹'+inr(tot) : 'Tick the bills you paid.'; }
