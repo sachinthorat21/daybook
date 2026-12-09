@@ -72,6 +72,11 @@
         <input id="billFile" type="file" accept="application/pdf,image/*" style="display:none"></label>
     </div>
     <div id="status">Start with Paid / Advance given / Pending payment / Pay pending / Received / Settle advance / Advance refund … and end with “fill it”</div>
+    <div id="paidAsk" style="display:none;text-align:center;margin:6px 0">
+      <div style="font-weight:600;margin-bottom:6px">Is this bill already paid?</div>
+      <button id="askPaid" style="padding:10px 16px;border-radius:10px;border:0;background:#1E7B4A;color:#fff;font-weight:600;margin:0 4px">✅ Already paid</button>
+      <button id="askUnpaid" style="padding:10px 16px;border-radius:10px;border:1px solid #CDD3DB;background:#fff;color:var(--navy);font-weight:600;margin:0 4px">⏳ Not paid yet</button>
+    </div>
     <div id="heard"></div>
 
     <div class="card" id="card">
@@ -195,7 +200,7 @@ function setKind(k){ kind=k; document.querySelectorAll('#kindSeg button').forEac
 function status(t){ $('status').textContent=t; }
 function msg(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'bad'); }
 let bill=null;
-function clearForm(){ bill=null; ['fAmt','fTo','fCat','fRecv','fQty','fUnit','fNote','fInv','fInvDate'].forEach(i=>$(i).value=''); $('fGst').value='No'; $('fPct').value='18'; $('fDate').value=today(); $('fMethod').value='Cash'; $('fType').value='Material'; setKind('payment'); $('heard').textContent=''; $('msg').className='msg'; markCat(); gstLine(); }
+function clearForm(){ bill=null; $('paidAsk').style.display='none'; ['fAmt','fTo','fCat','fRecv','fQty','fUnit','fNote','fInv','fInvDate'].forEach(i=>$(i).value=''); $('fGst').value='No'; $('fPct').value='18'; $('fDate').value=today(); $('fMethod').value='Cash'; $('fType').value='Material'; setKind('payment'); $('heard').textContent=''; $('msg').className='msg'; markCat(); gstLine(); }
 function gstCalc(){ const a=+$('fAmt').value||0, yes=$('fGst').value==='Yes', r=yes?(+$('fPct').value||0):0;
   const base = yes ? a/(1+r/100) : a; return { yes, r, base, gst: a-base }; }
 function gstLine(){ const g=gstCalc(); $('gstLine').textContent = g.yes && +$('fAmt').value>0
@@ -277,7 +282,8 @@ function applyParse(p){
     if(p.methodSaid) $('fMethod').value = p.method;
     if(p.qty!=null){ $('fQty').value=p.qty; $('fUnit').value=p.unit; }
     if(p.note) $('fNote').value = p.note;
-    if(/\b(paid|already paid)\b/i.test($('heard').textContent) && p.methodSaid) setKind('payment');
+    if(/\b(paid|already paid|payment done)\b/i.test($('heard').textContent) || p.methodSaid){ setKind('payment'); $('paidAsk').style.display='none'; }
+    if(/\b(not paid|unpaid|pending)\b/i.test($('heard').textContent)){ setKind('pending'); $('paidAsk').style.display='none'; }
     markCat(); gstLine(); return;
   }
   setKind(p.kind);
@@ -741,15 +747,16 @@ function billLines(items){
 const BILL_NUM = s => { const m=String(s).replace(/[^\d.,-]/g,'').replace(/,/g,''); return m?parseFloat(m):NaN; };
 function parseBill(items, ownGstin){
   const rows=billLines(items), all=rows.map(r=>r.text).join('\n'), out={};
-  const near = (labelRe, valRe) => {        // value printed under or beside a label (Tally layout)
+  const near = (labelRe, valRe, needDigit) => {   // value beside a label ("Invoice No. : 335") or under it (Tally layout)
+    const ok = i => valRe.test(i.str.trim()) && !labelRe.test(i.str) && (!needDigit || /\d/.test(i.str));
     for(const r of rows){ const li=r.items.find(i=>labelRe.test(i.str)); if(!li) continue;
-      const same=r.items.filter(i=>i.x>li.x && i.x-li.x<260 && valRe.test(i.str.trim()) && !labelRe.test(i.str));
-      const below=rows.filter(o=>o.y>r.y && o.y-r.y<30).flatMap(o=>o.items).filter(i=>Math.abs(i.x-li.x)<45 && valRe.test(i.str.trim()));
-      const v=(below[0]||same[0]); if(v) return v.str.trim().replace(/^[:\s]+/,''); }
+      const same=r.items.filter(i=>i.x>li.x && i.x-li.x<260 && ok(i));
+      const below=rows.filter(o=>o.y>r.y && o.y-r.y<30).flatMap(o=>o.items).filter(i=>Math.abs(i.x-li.x)<45 && ok(i));
+      const v=(same[0]||below[0]); if(v) return v.str.trim().replace(/^[:\s]+/,''); }
     return '';
   };
   // invoice number + date
-  out.inv = near(/^\s*(Invoice|Bill)\s*(No|Number)\.?/i, /^[:\s]*[A-Z0-9][A-Z0-9\/\-]{0,30}$/i);
+  out.inv = near(/^\s*(Invoice|Bill)\s*(No|Number)\.?/i, /^[:\s]*[A-Z0-9][A-Z0-9\/\-]{0,30}$/i, true);
   if(!out.inv){ const m=all.match(/(?:Invoice|Bill)\s*(?:No\.?|Number)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-]{1,30})/i); if(m) out.inv=m[1]; }
   const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
   const toISO = s => { let m=s.match(/(\d{1,2})[-\s\/.]([A-Za-z]{3})[a-z]*[-\s\/.,]*(\d{2,4})/);
@@ -763,18 +770,28 @@ function parseBill(items, ownGstin){
   out.gstin = gst[0]||'';
   // seller name: first real line before the seller's GSTIN
   const skip=/(IRN|Ack|Tax\s*Invoice|e-?Invoice|ORIGINAL|DUPLICATE|TRIPLICATE|Page|GSTIN|^\s*[:\-]|^\W*$|^\d)/i;
-  for(const r of rows){ if(out.gstin && r.text.includes(out.gstin)) break;
+  for(const r of rows){ if(/\b(Billed\s*to|Bill\s*to|Buyer|Consignee|Ship(ped)?\s*to)\b/i.test(r.text)) break;
+    if(out.gstin && r.text.includes(out.gstin) && !/[A-Za-z]{3,}\s+[A-Za-z]{3,}/.test(r.text.replace(out.gstin,'').replace(/GSTIN|Original|Copy|Duplicate/gi,''))) continue;
     const left=r.items.filter(i=>i.x<r.items[0].x+250).map(i=>i.str.trim()).join(' ').trim();
     if(left && !skip.test(left) && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(left) && !/^[0-9a-f\-]{10,}$/i.test(left) && !/:/.test(left)){ out.seller=left.replace(/\s+(Invoice|Dated|Delivery|e-?Way|Buyer|Mode|Reference|Bill|Date)\b.*$/i,'').trim(); break; } }
   // money
-  const totInv = all.match(/Total\s*Inv(?:oice)?\s*Amt\s*:?\s*([\d,]+\.\d{2})/i) || all.match(/Grand\s*Total\s*[^\d\n]{0,6}([\d,]+\.\d{2})/i);
+  const totInv = all.match(/Total\s*Inv(?:oice)?\s*Amt\s*:?\s*([\d,]+\.\d{2})/i);
   let total = totInv ? BILL_NUM(totInv[1]) : NaN;
+  if(isNaN(total)){ const gr=rows.find(r=>/Grand\s*Total|Net\s*(Amount|Payable)|Amount\s*Payable|Invoice\s*Total|Bill\s*Amount/i.test(r.text) && /[\d,]+\.\d{2}/.test(r.text));
+    if(gr) total=Math.max(...gr.text.match(/[\d,]+\.\d{2}/g).map(BILL_NUM)); }
   if(isNaN(total)){ let best=0; for(const r of rows) if(/\bTotal\b/i.test(r.text)){ (r.text.match(/[\d,]+\.\d{2}/g)||[]).forEach(v=>{ const n=BILL_NUM(v); if(n>best) best=n; }); } total = best||NaN; }
   out.total = total;
   let taxable = BILL_NUM((all.match(/Tot(?:al)?\.?\s*Taxable\s*(?:Amt|Amount|Value)\s*:?\s*([\d,]+\.\d{2})/i)||[])[1]||'');
   let tax = NaN;
   const hsn = rows.find(r=>/^\s*Total\b/i.test(r.text) && (r.text.match(/[\d,]+\.\d{2}/g)||[]).length>=3);
   if(hsn){ const ns=hsn.text.match(/[\d,]+\.\d{2}/g).map(BILL_NUM); if(isNaN(taxable)) taxable=ns[0]; tax=ns[ns.length-1]; }
+  if(isNaN(tax)){ const h=rows.find(r=>/Taxable/i.test(r.text) && /(Total\s*Tax|Tax\s*Amount|Total\s*GST)/i.test(r.text));
+    if(h){ const cTx=h.items.find(i=>/Taxable/i.test(i.str)), cTot=h.items.filter(i=>/(Total\s*Tax|Tax\s*Amount|Total\s*GST)/i.test(i.str)).pop();
+      let st=0, sx=0, n=0;
+      for(const r of rows.filter(o=>o.y>h.y && o.y-h.y<120)){ const ms=r.items.filter(i=>/^[\d,]+\.\d{2}$/.test(i.str.trim())); if(!ms.length){ if(n) break; continue; }
+        const col=c=>ms.reduce((a,b)=>Math.abs(b.x-c.x)<Math.abs(a.x-c.x)?b:a);
+        if(cTx) st+=BILL_NUM(col(cTx).str); if(cTot) sx+=BILL_NUM(col(cTot).str); n++; }
+      if(n){ if(isNaN(taxable) && st) taxable=st; if(sx) tax=sx; } } }
   if(isNaN(tax)){ let s=0; (all.match(/(?:CGST|SGST|IGST|UTGST)[^\n]*?([\d,]+\.\d{2})\s*$/gim)||[]).forEach(l=>{ s+=BILL_NUM(l.match(/([\d,]+\.\d{2})\s*$/)[1]); }); if(s) tax=s; }
   if(isNaN(taxable) && !isNaN(tax) && !isNaN(total)) taxable = total-tax;
   out.taxable=taxable; out.tax=tax;
@@ -782,8 +799,8 @@ function parseBill(items, ownGstin){
   else if(tax===0) out.rate=0;
   // items: numbered lines under "Description of Goods"
   const start=rows.findIndex(r=>/Description\s+of\s+(Goods|Services)/i.test(r.text)), names=[];
-  if(start>=0) for(const r of rows.slice(start+1)){ if(/^\s*(Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
-    const m=r.text.match(/^\s*(\d{1,3})\s+([A-Za-z][A-Za-z0-9 .\/&\-]*?)(?=\s+\d{4,8}\b|\s+[\d,]+\.\d+|\s{2,}|$)/); if(m) names.push(m[2].replace(/\s+/g,' ').replace(/[\s\-]+$/,'').trim()); }
+  if(start>=0) for(const r of rows.slice(start+1)){ if(/^\s*(Grand\s*Total|Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
+    const m=r.text.match(/^\s*(\d{1,3})\.?\s+([A-Za-z][A-Za-z0-9 .\/&\-]*?)(?=\s+\d{4,8}\b|\s+[\d,]+\.\d+|\s{2,}|$)/); if(m) names.push(m[2].replace(/\s+/g,' ').replace(/[\s\-]+$/,'').trim()); }
   out.items=names.length;
   // quantity + unit: from the "Total 46.00 cub" line, else the item lines when they share one unit
   const UNIT = '(cu\\.?\\s*m(?:tr|eter|etre)?s?|cub(?:ic)?|cum|m3|nos?\\.?|numbers?|pcs|pieces?|bags?|kgs?|mt|tonn?e?s?|brass|sq\\.?\\s*f(?:ee)?t|sqft|sft|rmt|r\\.?m\\.?|ltrs?|litres?|box(?:es)?|sets?|units?|trips?)';
@@ -792,23 +809,24 @@ function parseBill(items, ownGstin){
     return /^(cum|cub|cubic|m3|cum?t?r?|cumeter|cumetre|cumeters|cumetres)/.test(u)||/^cu/.test(u) ? 'cum' : /^(no|nos|number|numbers|pcs|piece|pieces)$/.test(u) ? 'nos'
          : /^bag/.test(u) ? 'bags' : /^kg/.test(u) ? 'kg' : /^(mt|ton|tons|tonne|tonnes)$/.test(u) ? 'MT' : /^sq|^sft/.test(u) ? 'sqft'
          : /^(rmt|rm)$/.test(u) ? 'rmt' : /^l/.test(u) ? 'ltr' : /^box/.test(u) ? 'box' : /^set/.test(u) ? 'set' : /^trip/.test(u) ? 'trip' : u; };
-  const totRow = rows.find(r=>/^\s*Total\b/i.test(r.text) && QU.test(r.text.replace(/^\s*Total\b/i,'')));
-  if(totRow){ const m=totRow.text.replace(/^\s*Total\b/i,'').match(QU); out.qty=BILL_NUM(m[1]); out.unit=normU(m[2]); }
+  const totRow = rows.find(r=>/^\s*(Grand\s*)?Total\b/i.test(r.text) && QU.test(r.text.replace(/^\s*(Grand\s*)?Total\b/i,'')));
+  if(totRow){ const m=totRow.text.replace(/^\s*(Grand\s*)?Total\b/i,'').match(QU); out.qty=BILL_NUM(m[1]); out.unit=normU(m[2]); }
   else if(start>=0){ let sum=0, unit='', mixed=false;
-    for(const r of rows.slice(start+1)){ if(/^\s*(Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
-      if(!/^\s*\d{1,3}\s+[A-Za-z]/.test(r.text)) continue;
-      const m=r.text.replace(/^\s*\d{1,3}\s+/,'').match(QU); if(!m) continue;
+    for(const r of rows.slice(start+1)){ if(/^\s*(Grand\s*Total|Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
+      if(!/^\s*\d{1,3}\.?\s+[A-Za-z]/.test(r.text)) continue;
+      const m=r.text.replace(/^\s*\d{1,3}\.?\s+/,'').match(QU); if(!m) continue;
       const u=normU(m[2]); if(unit && u!==unit) mixed=true; unit=unit||u; sum+=BILL_NUM(m[1]); }
     if(sum>0 && !mixed){ out.qty=Math.round(sum*1000)/1000; out.unit=unit; } }
   // each item with its own quantity and amount (used to save one entry per item)
   if(start>=0){ const L=[];
-    for(const r of rows.slice(start+1)){ if(/^\s*(Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
-      const m=r.text.match(/^\s*(\d{1,3})\s+([A-Za-z][A-Za-z0-9 .\/&\-]*?)(?=\s+\d{4,8}\b|\s+[\d,]+\.\d+|\s{2,}|$)/); if(!m) continue;
+    for(const r of rows.slice(start+1)){ if(/^\s*(Grand\s*Total|Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
+      const m=r.text.match(/^\s*(\d{1,3})\.?\s+([A-Za-z][A-Za-z0-9 .\/&\-]*?)(?=\s+\d{4,8}\b|\s+[\d,]+\.\d+|\s{2,}|$)/); if(!m) continue;
       const rest=r.text.slice(m[0].length), q=rest.match(QU), money=rest.match(/[\d,]+\.\d{2}/g);
       if(!money) continue;
       L.push({ desc:m[2].replace(/\s+/g,' ').replace(/[\s\-]+$/,'').trim(), qty:q?BILL_NUM(q[1]):'', unit:q?normU(q[2]):'', taxable:BILL_NUM(money[money.length-1]) }); }
     const s=L.reduce((a,x)=>a+x.taxable,0), base=!isNaN(out.taxable)?out.taxable:(out.total-(out.tax||0));
-    if(L.length>1 && s>0 && Math.abs(s-base)<=Math.max(2, base*0.001)) out.lines=L;
+    const near0=(a,b)=>Math.abs(a-b)<=Math.max(2, b*0.001);
+    if(L.length>1 && s>0 && (near0(s,base) || near0(s,out.total))) out.lines=L;
   }
   out.desc = names.length ? Array.from(new Set(names)).slice(0,4).join(', ')+(names.length>1?` (${names.length} items)`:'') : '';
   return out;
@@ -852,10 +870,12 @@ async function readBill(file){
   if(b.qty>0){ $('fQty').value=b.qty; $('fUnit').value=b.unit||''; }
   if(b.lines){ splitBill(b); $('fQty').value=''; $('fUnit').value=''; $('fNote').value=''; showSplit(); }
   markCat(); gstLine();
+  $('paidAsk').style.display='block';
   const miss = [!$('fCat').value&&'category', !$('fRecv').value&&'received by'].filter(Boolean);
   status('Bill read: '+$('fTo').value+' · ₹'+inr($('fAmt').value)+(b.qty>0?' · '+b.qty+' '+(b.unit||''):'')+(b.rate?' · GST '+b.rate+'%':'')+'. '+
     (miss.length ? 'Tap the mic and say “for <category>, received by <name>”, or type it.' : 'Check and press Save.'));
   if(b.taxable>0 && b.tax>0) $('gstLine').textContent = `Bill: taxable ₹${inr(b.taxable)} + GST ₹${inr(b.tax)} = ₹${inr(Math.round(b.total))}`;
+  if(b.taxable>0 && b.tax>0 && Math.abs(b.taxable+b.tax-b.total)>2) msg('Please check the amounts: taxable + GST does not add up to the bill total on this bill.', false);
 }
 $('billFile').addEventListener('change', e=>{ const f=e.target.files[0]; e.target.value=''; if(f) readBill(f).catch(err=>{ msg('Could not read this bill: '+err.message, false); status(''); }); });
 
@@ -907,6 +927,10 @@ $('fCat').addEventListener('input', ()=>{ markCat(); if($('fCat').value in catTy
 ['fAmt','fTo'].forEach(i=>{ $(i).addEventListener('input', ()=>showAdvInfo()); });
 ['fAmt','fGst','fPct'].forEach(i=>{ $(i).addEventListener('input', gstLine); $(i).addEventListener('change', gstLine); });
 document.querySelectorAll('#kindSeg button').forEach(b=> b.onclick=()=>setKind(b.dataset.k));
+$('askPaid').onclick=()=>{ setKind('payment'); $('paidAsk').style.display='none'; showSplit();
+  status('Will be saved as a PAYMENT. Check the payment method ('+$('fMethod').value+'), category and received by, then press Save.'); };
+$('askUnpaid').onclick=()=>{ setKind('pending'); $('paidAsk').style.display='none'; showSplit();
+  status('Will be saved as an unpaid bill in Pending Payments. Check category and received by, then press Save.'); };
 fillLists(); clearForm();
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(!cfg.key) showSetup(true);
