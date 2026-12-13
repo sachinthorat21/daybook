@@ -49,6 +49,13 @@
   .ppBill { display:flex; align-items:center; gap:10px; padding:9px 10px; border:1px solid #CDD3DB; border-radius:8px; margin-bottom:6px; font-size:15px; }
   .ppBill input { width:22px; height:22px; flex:none; }
   #ppTotal { margin-top:10px; font-weight:700; }
+  #pasteBox { display:none; margin-bottom:14px; }
+  #pasteTxt { width:100%; min-height:150px; padding:10px; border:1px solid #CDD3DB; border-radius:8px; font-size:15px; font-family:inherit; }
+  .bk { border:1px solid #CDD3DB; border-radius:8px; padding:9px 10px; margin-top:8px; font-size:14px; line-height:1.45; }
+  .bk.ok { border-left:5px solid var(--ok); } .bk.wr { border-left:5px solid var(--amber); background:#FFFBF2; } .bk.er { border-left:5px solid var(--bad); background:#FFF4F4; }
+  .bk .bkm { color:var(--muted); font-size:13px; } .bk .bkw { color:#8A5A00; font-size:13px; } .bk .bke { color:var(--bad); font-size:13px; }
+  .bk a { color:var(--navy); font-size:13px; }
+  #pasteSum { margin-top:10px; font-weight:700; }
   #mic.on::after { content:'Say “fill it” when done'; display:block; font-size:11px; font-weight:600; margin-top:4px; }
 </style>
 </head>
@@ -70,7 +77,17 @@
     <div style="text-align:center;margin-bottom:6px">
       <label id="billBtn" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#fff;border:1px solid #CDD3DB;font-size:15px;color:var(--navy);font-weight:600">📄 Upload bill (PDF)
         <input id="billFile" type="file" accept="application/pdf,image/*" style="display:none"></label>
+      <button id="pasteBtn" style="display:inline-block;padding:10px 18px;border-radius:10px;background:#fff;border:1px solid #CDD3DB;font-size:15px;color:var(--navy);font-weight:600;margin-left:6px">📋 Paste entries</button>
     </div>
+    <section id="pasteBox" class="card">
+      <b>Paste entries</b>
+      <div class="hint" style="margin-top:4px">Paste one line or many, the same words you would speak (Paid / Advance given / Pending payment / Received / Settle advance / Advance refund). One entry per line; “Fill it.” at the end is fine. Add “dated 7 Nov 2026” to set the date. Other lines (headings, totals) are ignored.</div>
+      <textarea id="pasteTxt" placeholder="Paid 1000 cash to Bhavkanna Jadhav for Curing, received by Bhavkanna Jadhav, quantity 7 days, note curing 7 Dec to 13 Dec, dated 13 Dec 2026. Fill it."></textarea>
+      <div class="actions"><button id="pasteClose" style="background:#E3E7ED;color:var(--ink)">Close</button><button id="pasteCheck" style="background:#E3E7ED;color:var(--navy)">Check</button><button id="pasteSave" style="background:var(--navy);color:#fff" disabled>Save all</button></div>
+      <div id="pasteSum"></div>
+      <div id="pasteList"></div>
+      <div id="pasteMsg" class="msg"></div>
+    </section>
     <div id="status">Start with Paid / Advance given / Pending payment / Pay pending / Received / Settle advance / Advance refund … and end with “fill it”</div>
     <div id="paidAsk" style="display:none;text-align:center;margin:6px 0">
       <div style="font-weight:600;margin-bottom:6px">Is this bill already paid?</div>
@@ -136,7 +153,7 @@
       Refund: “<b>Advance refund</b> 5300 bank transfer <b>from</b> Gomtesh Steel … fill it”.<br>
       Key words (any order):<br>
       <b>“Paid</b> 5,100 <b>cash / UPI / bank transfer / cheque to</b> &lt;name&gt; <b>for</b> &lt;category&gt;<b>, received by</b> &lt;name&gt;”<br>
-      Optional: “<b>quantity</b> 10 bags”, “<b>with GST 18 percent</b>”, “<b>bill number</b> 245”, “<b>note</b> …”, “<b>yesterday</b>”. Start with “<b>advance</b>” for an advance.<br>
+      Optional: “<b>quantity</b> 10 bags”, “<b>with GST 18 percent</b>”, “<b>bill number</b> 245”, “<b>note</b> …”, “<b>yesterday</b>”, “<b>dated</b> 7 Nov 2026”. Start with “<b>advance</b>” for an advance.<br>
       <b>Bills:</b> tap “Upload bill”, pick the PDF, then say “for &lt;category&gt;, received by &lt;name&gt;”. It saves as an unpaid bill (Pending Payments); if you’ve already paid, tap “Payment” first.<br>
       If something is missing (amount, name, category), it <b>asks you by voice</b> — just answer. For a <b>new category</b>, say <b>“yes”</b> to add it (then say Material / Labour / Service / Tools / Overhead), or say the correct category.<br>
       After the read-back, say <b>“yes”</b> (or haan / ho / save) to save, <b>“no”</b> to cancel.
@@ -220,6 +237,20 @@ function best(list, spoken, min){
 const titleCase = s => s.replace(/\b\w/g, c=>c.toUpperCase());
 
 /* ---------- parsing one spoken sentence ---------- */
+const MON = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12};
+// "dated 7 Nov 2026", "on 8th December", "date 7-11-26", "dated 7/11" -> {date:'2026-11-07', hit:<matched text>}
+function parseDate(t){
+  let x, d, m, y;
+  if((x = t.match(/\b(?:dated|date|on)\s*[:\-]?\s*(\d{1,2})(?:st|nd|rd|th)?[\s\-\/.]*(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?(?:[\s,\-\/.]+(\d{4}|\d{2})(?!\d))?/))){ d=+x[1]; m=MON[x[2]]; y=x[3]; }
+  else if((x = t.match(/\b(?:dated|date|on)\s*[:\-]?\s*(\d{1,2})[\-\/.](\d{1,2})(?:[\-\/.](\d{4}|\d{2}))?(?!\d)/))){ d=+x[1]; m=+x[2]; y=x[3]; }
+  else return { date:'', hit:'' };
+  if(!(d>=1 && d<=31 && m>=1 && m<=12)) return { date:'', hit:'' };
+  const now = new Date(); let yr = y ? (y.length===2 ? 2000 + +y : +y) : now.getFullYear();
+  const z = n => String(n).padStart(2,'0');
+  let s = yr+'-'+z(m)+'-'+z(d);
+  if(!y && s > today(1)) s = (yr-1)+'-'+z(m)+'-'+z(d);      // no year said and it would be in the future: last year
+  return { date:s, hit:x[0] };
+}
 const WORDNUM = {one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,fifteen:15,twenty:20,thirty:30,forty:40,fifty:50,hundred:100};
 function parseAmount(t){
   let m = t.match(/(\d+(?:\.\d+)?|\w+)\s*(?:lakh|lakhs|lac|lacs)\b(?:\s*(?:and\s*)?(\d[\d,]*))?/);
@@ -242,13 +273,14 @@ function parse(text){
            : /^(received|receive|receipt|got)\b(?!\s+by)/.test(t0) ? 'receipt'
            : /^(paid|pay)\b/.test(t0) ? 'payment'
            : /\badvance (given|paid)\b/.test(t0) ? 'advance' : 'payment';
-  out.amount = parseAmount(t.replace(/\d{1,2}\s*(?:%|percent|per cent)/g,' ').replace(/\b(?:bill|invoice)\s*(?:number|no\.?|num|#)?\s*[a-z0-9\/\-]+/g,' '));
+  const dt = parseDate(t); out.date = dt.date;
+  out.amount = parseAmount((dt.hit ? t.replace(dt.hit,' ') : t).replace(/\d{1,2}\s*(?:%|percent|per cent)/g,' ').replace(/\b(?:bill|invoice)\s*(?:number|no\.?|num|#)?\s*[a-z0-9\/\-]+/g,' '));
   out.methodSaid = /\b(upi|g ?pay|google pay|phone ?pe|paytm|cheque|check|bank transfer|neft|rtgs|imps|bank|online|cash)\b/.test(t);
   out.method = /\b(upi|g ?pay|google pay|phone ?pe|paytm)\b/.test(t) ? 'Upi'
              : /\b(cheque|check)\b/.test(t) ? 'Cheque'
              : /\b(bank transfer|neft|rtgs|imps|bank|online)\b/.test(t) ? 'Bank Transfer' : 'Cash';
   out.dateOff = /day before yesterday/.test(t) ? -2 : /\byesterday\b/.test(t) ? -1 : 0;
-  const stop = '(?=,|\\.|\\s+(?:for|to|from|paid|received by|receive by|note|notes|description|quantity|qty|by cash|in cash|through|via|on|yesterday|today|with|without|gst|g s t|bill|invoice|including|plus)\\b|\\s*$)';
+  const stop = '(?=,|\\.|\\s+(?:for|to|from|paid|received by|receive by|note|notes|description|quantity|qty|by cash|in cash|through|via|on|yesterday|today|dated|date|with|without|gst|g s t|bill|invoice|including|plus)\\b|\\s*$)';
   const tg = t.replace(/\bg\.?\s?s\.?\s?t\b/g,'gst');
   if(/\b(without|no|non)\s+gst\b/.test(tg)) out.gst='No';
   else if(/\bgst\b/.test(tg)){ out.gst='Yes'; const pm = tg.match(/gst\D{0,12}?(\d{1,2})\s*(?:%|percent|per cent|pc)/) || tg.match(/(\d{1,2})\s*(?:%|percent|per cent|pc)\D{0,12}gst/); out.pct = pm ? +pm[1] : 18; }
@@ -257,6 +289,7 @@ function parse(text){
   const grab = re => { const m = raw.match(new RegExp('(?:'+re+')\\s+(.+?)'+stop, 'i')); return m ? m[1].trim() : ''; };
   out.recv = grab('received by|receive by');
   out.note = (raw.match(/\b(?:note|notes|description)\s*[:\-]?\s*(.+?)\s*$/i)||[])[1] || '';
+  if(dt.hit){ const i = out.note.toLowerCase().indexOf(dt.hit); if(i>=0) out.note = (out.note.slice(0,i)+' '+out.note.slice(i+dt.hit.length)).replace(/\s+/g,' ').replace(/[\s,;.]+$/,'').replace(/\s+,/g,',').trim(); }
   let rest = raw.replace(/\b(?:received by|receive by)\s+.+?(?=,|\.|\s+(?:note|notes|description|quantity|qty)\b|\s*$)/i,' ');
   const g2 = re => { const m = rest.match(new RegExp('(?:'+re+')\\s+(.+?)'+stop, 'i')); return m ? m[1].trim() : ''; };
   out.to = out.kind==='receipt' ? (g2('\\bfrom') || g2('\\bby')) : out.kind==='pending' ? (g2('\\bto') || g2('\\bfrom')) : g2('\\bto');
@@ -287,7 +320,7 @@ function applyParse(p){
     markCat(); gstLine(); return;
   }
   setKind(p.kind);
-  $('fDate').value = today(p.dateOff);
+  $('fDate').value = p.date || today(p.dateOff);
   if(p.kind==='settle' || p.kind==='refund'){
     const a = adv[p.party] || {};
     if(p.amount!=null) $('fAmt').value = p.amount;
@@ -701,6 +734,85 @@ async function save(byVoice){
     if(byVoice) await speak('Sorry, it was not saved. Please check the internet.');
   } finally { $('save').disabled=false; }
 }
+/* ---------- paste entries (one line or many) ---------- */
+const KIND_START = /^(paid|pay|advance|pending|unpaid|bill|received|receive|receipt|got|settle|settled|refund|clear|cleared)\b/i;
+const KLABEL = {payment:'Paid', advance:'Advance', pending:'Pending', receipt:'Received', settle:'Settle adv.', refund:'Adv. refund'};
+let bulk = [], bulkArm = false;
+function splitEntries(txt){
+  return String(txt).replace(/\r/g,'').replace(/\bfill\s+it\b[.!]?/gi,'\n').split('\n')
+    .map(l=>l.replace(/\*\*/g,'').replace(/^\s*(?:[-•*·–]|\d+[.)])\s*/,'').trim()).filter(Boolean);
+}
+const lineKey = l => norm(l);
+function bulkCheck(){
+  bulkArm = false; $('pasteMsg').className='msg';
+  const lines = splitEntries($('pasteTxt').value), saved = LS.get('bulkSaved', {});
+  bulk = []; let skipped = 0;
+  for(const line of lines){
+    if(!KIND_START.test(line)){ skipped++; continue; }
+    const p = parse(line), e = { line, p };
+    if(p.kind==='paypend'){ e.err='Pay pending can’t be pasted — use the Pay pending tab.'; bulk.push(e); continue; }
+    bill = null; clearForm(); applyParse(p);
+    const bad = problems();
+    if(bad.length) e.err = 'Missing: '+bad.join(', ');
+    else {
+      e.built = buildLine(); e.kind = kind;
+      e.v = { amt:+$('fAmt').value, to:$('fTo').value, cat:$('fCat').value.trim(), date:$('fDate').value, qty:$('fQty').value, unit:$('fUnit').value,
+              recv:$('fRecv').value, method:$('fMethod').value, type:$('fType').value, note:$('fNote').value };
+      const w = [];
+      if(isNewCat()) w.push('New category “'+e.v.cat+'” ('+e.v.type+') — will be added');
+      if(saved[lineKey(line)]) w.push('Same line was already saved on '+saved[lineKey(line)]);
+      e.warn = w.join('. ');
+    }
+    bulk.push(e);
+  }
+  clearForm();
+  renderBulk(skipped);
+}
+function renderBulk(skipped){
+  const box = $('pasteList');
+  if(!bulk.length){ box.innerHTML=''; $('pasteSum').textContent = 'No entries found. Each line must start with Paid / Advance given / Pending payment / Received / Settle advance / Advance refund.'; $('pasteSave').disabled=true; return; }
+  box.innerHTML = bulk.map((e,i)=>{
+    if(!e.built) return '<div class="bk er"><div>'+esc(e.line)+'</div><div class="bke">✖ '+esc(e.err)+' — fix the line and tap Check again, or <a href="#" data-open="'+i+'">open in form</a>.</div></div>';
+    const v = e.v;
+    return '<div class="bk '+(e.warn?'wr':'ok')+'"><div><b>'+KLABEL[e.kind]+' ₹'+inr(v.amt)+'</b> · '+esc(v.to)+(v.cat?' · '+esc(v.cat):'')+' · '+esc(v.date)+'</div>'+
+      '<div class="bkm">'+esc(v.method)+(v.qty?' · qty '+esc(v.qty)+' '+esc(v.unit):'')+(v.recv && v.recv!==v.to?' · recd by '+esc(v.recv):'')+(v.note?' · '+esc(v.note):'')+'</div>'+
+      (e.warn?'<div class="bkw">⚠ '+esc(e.warn)+'</div>':'')+
+      '<div><a href="#" data-open="'+i+'">Open in form instead</a></div></div>';
+  }).join('');
+  box.querySelectorAll('a[data-open]').forEach(a=>a.onclick = ev=>{ ev.preventDefault(); const e=bulk[+a.dataset.open];
+    bill=null; clearForm(); if(e.p.kind!=='paypend') applyParse(e.p); else setKind('paypend'); $('heard').textContent='“'+e.line+'”';
+    status('Check the entry below and press Save.'); $('card').scrollIntoView({behavior:'smooth'}); });
+  const ok = bulk.filter(e=>e.built), bad = bulk.length-ok.length, tot = ok.reduce((s,e)=>s+e.v.amt,0);
+  $('pasteSum').textContent = ok.length+' entr'+(ok.length===1?'y':'ies')+' ready · ₹'+inr(tot)+(bad?' · '+bad+' with problems (won’t be saved)':'')+(skipped?' · '+skipped+' other line'+(skipped>1?'s':'')+' ignored':'');
+  $('pasteSave').disabled = !ok.length;
+}
+async function bulkSave(){
+  if(!cfg.key){ showSetup(true); return; }
+  const ok = bulk.filter(e=>e.built); if(!ok.length) return;
+  const tot = ok.reduce((s,e)=>s+e.v.amt,0), rep = ok.filter(e=>/already saved/.test(e.warn||'')).length;
+  const pm = $('pasteMsg');
+  if(!bulkArm){ bulkArm = true; pm.className='msg bad';
+    pm.textContent = 'Save '+ok.length+' entr'+(ok.length===1?'y':'ies')+', total ₹'+inr(tot)+(rep?' (including '+rep+' already saved before)':'')+'? Tap “Save all” again to confirm.'; return; }
+  bulkArm = false; $('pasteSave').disabled = true; pm.className='msg ok'; pm.textContent='Saving…';
+  const base = newId(); let body = 'KEY\t'+cfg.key;
+  ok.forEach((e,i)=>{ const id = base+'-b'+(i+1);
+    body += '\nR\t'+e.built.col+'\t'+id+'\t0\t'+e.built.f.join('\t');
+    (e.built.extra||[]).forEach((x,j)=>{ body += '\nR\t'+x.col+'\t'+id+'-'+(j+1)+'\t0\t'+x.f.join('\t'); }); });
+  try{
+    const r = await fetch(cfg.url, { method:'POST', body, headers:{'Content-Type':'text/plain;charset=utf-8'} });
+    const txt = await r.text(); if(!txt.startsWith('OK')) throw new Error(txt.slice(0,120) || ('HTTP '+r.status));
+    const saved = LS.get('bulkSaved', {}), keys = Object.keys(saved); if(keys.length>600) keys.slice(0,200).forEach(k=>delete saved[k]);
+    ok.forEach(e=>{ const v=e.v;
+      if((e.kind==='settle'||e.kind==='refund') && adv[v.to]) adv[v.to].settled += v.amt;
+      if(e.kind==='receipt'){ if(!rcats.includes(v.cat)) rcats.push(v.cat); }
+      else if(v.cat && !(v.cat in catTypes)) catTypes[v.cat] = v.type;
+      rememberName(v.to); rememberName(v.recv); saved[lineKey(e.line)] = today(); });
+    LS.set('adv', adv); LS.set('rcats', rcats); LS.set('catTypes', catTypes); LS.set('bulkSaved', saved); fillLists();
+    pm.className='msg ok'; pm.textContent = '✔ '+ok.length+' entr'+(ok.length===1?'y':'ies')+' saved, total ₹'+inr(tot)+'. Excel will pick them up on its next sync.';
+    $('pasteTxt').value=''; bulk=[]; $('pasteList').innerHTML=''; $('pasteSum').textContent='';
+  } catch(err){ pm.className='msg bad'; pm.textContent='Not saved: '+err.message+'. Nothing was saved — check internet and tap Save all again.'; $('pasteSave').disabled=false; }
+}
+
 function rememberName(n){ n=clean(n); if(!n || names.includes(n)) return; names.push(n); LS.set('names', names.filter(x=>!DEFAULT_NAMES.includes(x))); fillLists(); }
 
 /* ---------- a bill with several items → one entry per item ---------- */
@@ -923,6 +1035,11 @@ $('cfgSave').onclick = async ()=>{
 $('mic').onclick = () => { if(stopListening) stopListening(); else voiceFlow(); };
 $('save').onclick = ()=>save(false);
 $('clear').onclick = clearForm;
+$('pasteBtn').onclick = ()=>{ const b=$('pasteBox'), on=b.style.display!=='block'; b.style.display = on?'block':'none'; if(on) $('pasteTxt').focus(); };
+$('pasteClose').onclick = ()=>{ $('pasteBox').style.display='none'; };
+$('pasteCheck').onclick = bulkCheck;
+$('pasteSave').onclick = bulkSave;
+$('pasteTxt').addEventListener('input', ()=>{ bulkArm=false; $('pasteSave').disabled=true; $('pasteSum').textContent = bulk.length ? 'Text changed — tap Check again.' : ''; });
 $('fCat').addEventListener('input', ()=>{ markCat(); if($('fCat').value in catTypes) $('fType').value=catTypes[$('fCat').value]; });
 ['fAmt','fTo'].forEach(i=>{ $(i).addEventListener('input', ()=>showAdvInfo()); });
 ['fAmt','fGst','fPct'].forEach(i=>{ $(i).addEventListener('input', gstLine); $(i).addEventListener('change', gstLine); });
