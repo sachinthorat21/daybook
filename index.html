@@ -825,7 +825,7 @@ function showSplit(){
   const box=$('advInfo'); if(!splitOn()) return;
   box.style.display='block';
   box.textContent = 'This bill has '+bill.lines.length+' items. It will be saved as '+bill.lines.length+' entries with the same bill number: '+
-    bill.lines.map(x=>x.desc+(x.qty?' – '+x.qty+' '+x.unit:'')+' – ₹'+inr(x.amount)).join('; ')+'. (Change the amount to save it as one entry.)';
+    bill.lines.map(x=>x.desc+(x.qty?' – '+x.qty+' '+x.unit:'')+' – ₹'+inr(x.amount)).join('; ')+(bill.extra?'. Loading/transport ₹'+inr(bill.extra)+' is shared between the items':'')+'. (Change the amount to save it as one entry.)';
 }
 
 /* ---------- keep the bill PDF: Google Drive "Daybook Bills" → Excel's Bills folder ---------- */
@@ -881,10 +881,12 @@ function parseBill(items, ownGstin){
   const gst = (all.match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][0-9A-Z]Z[0-9A-Z]\b/g)||[]).filter(g=>g!==ownGstin);
   out.gstin = gst[0]||'';
   // seller name: first real line before the seller's GSTIN
-  const skip=/(IRN|Ack|Tax\s*Invoice|e-?Invoice|ORIGINAL|DUPLICATE|TRIPLICATE|Page|GSTIN|^\s*[:\-]|^\W*$|^\d)/i;
+  const skip=/(IRN|Ack|Tax\s*Invoice|Pro-?\s*forma|e-?Invoice|ORIGINAL|DUPLICATE|TRIPLICATE|Page|GSTIN|^\s*[:\-]|^\W*$|^\d)/i;
   for(const r of rows){ if(/\b(Billed\s*to|Bill\s*to|Buyer|Consignee|Ship(ped)?\s*to)\b/i.test(r.text)) break;
     if(out.gstin && r.text.includes(out.gstin) && !/[A-Za-z]{3,}\s+[A-Za-z]{3,}/.test(r.text.replace(out.gstin,'').replace(/GSTIN|Original|Copy|Duplicate/gi,''))) continue;
     const left=r.items.filter(i=>i.x<r.items[0].x+250).map(i=>i.str.trim()).join(' ').trim();
+    const quoted=left.match(/^["“”]\s*([A-Za-z][A-Za-z0-9 .&\-]{2,40}?)\s*["“”]$/);   // firm name printed as " DECOR "
+    if(quoted && !skip.test(quoted[1])){ out.seller=quoted[1]; break; }
     if(left && !skip.test(left) && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(left) && !/^[0-9a-f\-]{10,}$/i.test(left) && !/:/.test(left)){ out.seller=left.replace(/\s+(Invoice|Dated|Delivery|e-?Way|Buyer|Mode|Reference|Bill|Date)\b.*$/i,'').trim(); break; } }
   // money
   const totInv = all.match(/Total\s*Inv(?:oice)?\s*Amt\s*:?\s*([\d,]+\.\d{2})/i);
@@ -921,24 +923,32 @@ function parseBill(items, ownGstin){
     return /^(cum|cub|cubic|m3|cum?t?r?|cumeter|cumetre|cumeters|cumetres)/.test(u)||/^cu/.test(u) ? 'cum' : /^(no|nos|number|numbers|pcs|piece|pieces)$/.test(u) ? 'nos'
          : /^bag/.test(u) ? 'bags' : /^kg/.test(u) ? 'kg' : /^(mt|ton|tons|tonne|tonnes)$/.test(u) ? 'MT' : /^sq|^sft/.test(u) ? 'sqft'
          : /^(rmt|rm)$/.test(u) ? 'rmt' : /^l/.test(u) ? 'ltr' : /^box/.test(u) ? 'box' : /^set/.test(u) ? 'set' : /^trip/.test(u) ? 'trip' : u; };
+  const ITEM = /^\s*(\d{1,3})\.?\s+([A-Za-z][A-Za-z0-9 .\/&\-]*?)(?=\s+\d{4,8}\b|\s+[\d,]+\.\d+|\s{2,}|$)/;
+  const itemUnit = (desc,u) => u==='nos' && /\bbags?\b/i.test(desc) ? 'bags' : u;   // "… 25 kg Bag, 25 nos" = 25 bags
   const totRow = rows.find(r=>/^\s*(Grand\s*)?Total\b/i.test(r.text) && QU.test(r.text.replace(/^\s*(Grand\s*)?Total\b/i,'')));
   if(totRow){ const m=totRow.text.replace(/^\s*(Grand\s*)?Total\b/i,'').match(QU); out.qty=BILL_NUM(m[1]); out.unit=normU(m[2]); }
   else if(start>=0){ let sum=0, unit='', mixed=false;
     for(const r of rows.slice(start+1)){ if(/^\s*(Grand\s*Total|Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
       if(!/^\s*\d{1,3}\.?\s+[A-Za-z]/.test(r.text)) continue;
-      const m=r.text.replace(/^\s*\d{1,3}\.?\s+/,'').match(QU); if(!m) continue;
-      const u=normU(m[2]); if(unit && u!==unit) mixed=true; unit=unit||u; sum+=BILL_NUM(m[1]); }
+      const im=r.text.match(ITEM), rest=im?r.text.slice(im[0].length):'';
+      const m=rest.match(QU)||r.text.replace(/^\s*\d{1,3}\.?\s+/,'').match(QU); if(!m) continue;
+      const u=itemUnit(im?im[2]:'', normU(m[2])); if(unit && u!==unit) mixed=true; unit=unit||u; sum+=BILL_NUM(m[1]); }
     if(sum>0 && !mixed){ out.qty=Math.round(sum*1000)/1000; out.unit=unit; } }
   // each item with its own quantity and amount (used to save one entry per item)
   if(start>=0){ const L=[];
     for(const r of rows.slice(start+1)){ if(/^\s*(Grand\s*Total|Total|Less|CGST|SGST|IGST|continued)/i.test(r.text)) break;
-      const m=r.text.match(/^\s*(\d{1,3})\.?\s+([A-Za-z][A-Za-z0-9 .\/&\-]*?)(?=\s+\d{4,8}\b|\s+[\d,]+\.\d+|\s{2,}|$)/); if(!m) continue;
+      const m=r.text.match(ITEM); if(!m) continue;
       const rest=r.text.slice(m[0].length), q=rest.match(QU), money=rest.match(/[\d,]+\.\d{2}/g);
       if(!money) continue;
-      L.push({ desc:m[2].replace(/\s+/g,' ').replace(/[\s\-]+$/,'').trim(), qty:q?BILL_NUM(q[1]):'', unit:q?normU(q[2]):'', taxable:BILL_NUM(money[money.length-1]) }); }
+      L.push({ desc:m[2].replace(/\s+/g,' ').replace(/[\s\-]+$/,'').trim(), qty:q?BILL_NUM(q[1]):'', unit:q?itemUnit(m[2],normU(q[2])):'', taxable:BILL_NUM(money[money.length-1]) }); }
     const s=L.reduce((a,x)=>a+x.taxable,0), base=!isNaN(out.taxable)?out.taxable:(out.total-(out.tax||0));
     const near0=(a,b)=>Math.abs(a-b)<=Math.max(2, b*0.001);
+    // loading / transport / packing printed below the items: shared over the items by value (splitBill)
+    let extra=0; for(const r of rows.slice(start+1)){ if(/^\s*(Grand\s*Total|Total)\b/i.test(r.text)) break;
+      if(/^\s*\d{1,3}\.?\s+[A-Za-z]/.test(r.text) || !/(loading|hamali|freight|transport|cartage|packing|forwarding|delivery\s*charge)/i.test(r.text)) continue;
+      const v=r.text.match(/[\d,]+\.\d{2}/g); if(v) extra+=BILL_NUM(v[v.length-1]); }
     if(L.length>1 && s>0 && (near0(s,base) || near0(s,out.total))) out.lines=L;
+    else if(L.length>1 && s>0 && extra>0 && (near0(s+extra,base) || near0(s+extra,out.total))){ out.lines=L; out.extra=extra; }
   }
   out.desc = names.length ? Array.from(new Set(names)).slice(0,4).join(', ')+(names.length>1?` (${names.length} items)`:'') : '';
   return out;
