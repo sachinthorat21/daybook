@@ -155,7 +155,7 @@
       Key words (any order):<br>
       <b>“Paid</b> 5,100 <b>cash / UPI / bank transfer / cheque to</b> &lt;name&gt; <b>for</b> &lt;category&gt;<b>, received by</b> &lt;name&gt;”<br>
       Optional: “<b>quantity</b> 10 bags”, “<b>with GST 18 percent</b>”, “<b>bill number</b> 245”, “<b>note</b> …”, “<b>yesterday</b>”, “<b>dated</b> 7 Nov 2026”. Start with “<b>advance</b>” for an advance.<br>
-      <b>Bills:</b> tap “Upload bill”, pick the PDF, then say “for &lt;category&gt;, received by &lt;name&gt;”. It saves as an unpaid bill (Pending Payments); if you’ve already paid, tap “Already paid”. For a <b>quotation</b>, tap “Quotation – advance paid”: it saves as an advance and keeps the PDF.<br>
+      <b>Bills:</b> tap “Upload bill”, pick the PDF, then say “for &lt;category&gt;, received by &lt;name&gt;”. It saves as an unpaid bill (Pending Payments); if you’ve already paid, tap “Already paid”. For a <b>quotation</b>, tap “Quotation – advance paid”: it saves as an advance and keeps the PDF. An IONiQ <b>Purchase Record</b> PDF (typed copy of a handwritten bill) fills everything itself; if it says PAID it saves as a payment.<br>
       If something is missing (amount, name, category), it <b>asks you by voice</b> — just answer. For a <b>new category</b>, say <b>“yes”</b> to add it (then say Material / Labour / Service / Tools / Overhead), or say the correct category.<br>
       After the read-back, say <b>“yes”</b> (or haan / ho / save) to save, <b>“no”</b> to cancel.
     </div>
@@ -957,6 +957,38 @@ function parseBill(items, ownGstin){
   return out;
 }
 
+// IONiQ's own "PURCHASE RECORD" (typed copy of a handwritten supplier bill, made by Claude on the IONiQ letterhead)
+const isPurchaseRecord = txt => /PURCHASE\s*RECORD/i.test(txt) && /IONiQ\/PUR\//i.test(txt);
+function parsePurchaseRecord(items){
+  const rows=billLines(items), all=rows.map(r=>r.text).join('\n'), out={record:true};
+  const LABELS=/^(Supplier|Supplier bill no\.?|Purchased by|Bill date|Site \/ project|Bill type|Day Book head|Spend type)$/i;
+  const val = lab => { for(const r of rows){ const i=r.items.findIndex(x=>x.str.trim().toLowerCase()===lab.toLowerCase()); if(i<0) continue;
+      const v=[]; for(const x of r.items.slice(i+1)){ if(LABELS.test(x.str.trim())) break; v.push(x.str.trim()); } return v.join(' ').replace(/\s+/g,' ').trim(); } return ''; };
+  out.seller=val('Supplier'); out.inv=val('Supplier bill no.'); out.cat=val('Day Book head'); out.type=val('Spend type');
+  const d=val('Bill date').match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+  if(d){ let y=+d[3]; if(y<100) y+=2000; out.date=`${y}-${d[2].padStart(2,'0')}-${d[1].padStart(2,'0')}`; }
+  out.paid = /Payment\s*status\s*:?\s*PAID\b/i.test(all.replace(/\n/g,' '));
+  const mode=(all.match(/Payment\s*mode\s*:?\s*(Cash|UPI|Bank|Cheque|NEFT|RTGS|Card)\b/i)||[])[1]; if(mode) out.method=mode;
+  const tot=rows.find(r=>/^\s*Total\b/i.test(r.text)); out.total = tot ? BILL_NUM(tot.text.replace(/^\s*Total/i,'').match(/[\d,]+(?:\.\d+)?/)?.[0]||'') : NaN;
+  out.tax=0; out.taxable=out.total;
+  // item table: columns from the header row
+  const h=rows.findIndex(r=>/\bSr\.?/.test(r.text) && /Description/i.test(r.text) && /Amount/i.test(r.text)), L=[];
+  if(h>=0){ const col=n=>(rows[h].items.find(i=>new RegExp(n,'i').test(i.str))||{}).x;
+    const cx={sr:col('^Sr'), desc:col('Description'), qty:col('^Qty'), rate:col('^Rate'), amt:col('^Amount')};
+    const keys=Object.keys(cx).filter(k=>cx[k]!=null);
+    for(const r of rows.slice(h+1)){ if(/^\s*Total\b/i.test(r.text)) break;
+      const c={}; r.items.forEach(i=>{ const k=keys.reduce((a,b)=>Math.abs(i.x-cx[b])<Math.abs(i.x-cx[a])?b:a); c[k]=((c[k]||'')+' '+i.str).trim(); });
+      if(!/^\d{1,3}$/.test(c.sr||'') || !c.desc) continue;
+      const amt=BILL_NUM(c.amt||''); if(!(amt>0)) continue;   // returned / nil lines are left out
+      const q=(c.qty||'').match(/^(\d+(?:\.\d+)?)\s*(?:\([^)]*\))?\s*([A-Za-z.]+)?/);
+      let unit=q&&q[2]?q[2].toLowerCase().replace(/\.$/,''):''; unit = /^(no|nos)$/.test(unit)?'nos':/^(m|mtr|mtrs|meter|metre)$/.test(unit)?'m':unit;
+      L.push({desc:c.desc.replace(/\s+/g,' '), qty:q?+q[1]:'', unit, taxable:amt}); } }
+  const s=L.reduce((a,x)=>a+x.taxable,0);
+  if(L.length>1 && Math.abs(s-out.total)<1) out.lines=L;
+  out.desc = L.length ? L.slice(0,4).map(x=>x.desc).join(', ')+(L.length>4?` (${L.length} items)`:'') : '';
+  if(L.length===1){ out.qty=L[0].qty; out.unit=L[0].unit; }
+  return out;
+}
 
 const OWN_GSTIN = '27AALFI0851N1ZZ';   // IONiQ Builders & Developers LLP
 let pdfjsReady=null;
@@ -979,6 +1011,26 @@ function asQuote(){
   const miss=[!$('fCat').value&&'category', !$('fRecv').value&&'received by'].filter(Boolean);
   status('Quotation: it will be saved as an advance, with the PDF. Check the date paid, method'+(miss.length?', '+miss.join(', '):'')+', then press Save.');
 }
+// fill the form from an IONiQ purchase record: marked PAID → Payment, otherwise → Pending Payments
+function loadPurchaseRecord(b, file){
+  clearForm(); bill=b; bill.file=file;
+  if(!(b.total>0)) msg('Could not find the total on this purchase record. Please fill the amount yourself.', false);
+  $('fAmt').value = b.total>0 ? Math.round(b.total) : '';
+  $('fTo').value = best(names, b.seller||'', 0.6) || b.seller || '';
+  if(b.cat){ $('fCat').value = best(curCats(), b.cat, 0.7) || b.cat; }
+  $('fType').value = ['Material','Labour','Service','Tools','Overhead'].find(t=>norm(t)===norm(b.type||'')) || catTypes[$('fCat').value] || 'Material';
+  $('fInv').value = b.inv||''; $('fInvDate').value = b.date||today();
+  $('fGst').value='No'; $('fNote').value = b.desc||'';
+  if(b.qty>0){ $('fQty').value=b.qty; $('fUnit').value=b.unit||''; }
+  setKind(b.paid ? 'payment' : 'pending');
+  if(b.method) $('fMethod').value = b.method;
+  if(b.lines){ splitBill(b); showSplit(); }
+  markCat(); gstLine();
+  $('paidAsk').style.display = b.paid ? 'none' : 'block';
+  status('Purchase record read: '+$('fTo').value+' · bill '+($('fInv').value||'—')+' · ₹'+inr($('fAmt').value)+'. '+
+    (b.paid ? 'Marked PAID, so it will be saved as a PAYMENT. Check the date paid and method ('+$('fMethod').value+'), add received by if you like, then press Save.'
+            : 'Not marked paid. Tap “Already paid” or “Not paid yet”, then press Save.'));
+}
 async function readBill(file){
   $('msg').className='msg';
   if(!/pdf/i.test(file.type) && !/\.pdf$/i.test(file.name)){
@@ -990,8 +1042,9 @@ async function readBill(file){
   for(let p=1;p<=Math.min(doc.numPages,4);p++){ const pg=await doc.getPage(p); const vp=pg.getViewport({scale:1}); const tc=await pg.getTextContent();
     tc.items.forEach(i=>items.push({str:i.str,x:i.transform[4],y:off+vp.height-i.transform[5]})); off+=vp.height+50; }
   if(items.filter(i=>i.str.trim()).length<20){ msg('This PDF is a scanned picture, so its text can’t be read. Fill it by voice instead.', false); status(''); return; }
-  const b = parseBill(items, OWN_GSTIN);
   const allTxt = items.map(i=>i.str).join(' ');
+  if(isPurchaseRecord(allTxt)) return loadPurchaseRecord(parsePurchaseRecord(items), file);
+  const b = parseBill(items, OWN_GSTIN);
   const isQuote = /\b(quotation|offer\s*validity|price\s*validity|estimate\s*(no|date))\b/i.test(allTxt) && !/\b(tax\s*invoice|pro-?\s*forma)\b/i.test(allTxt);
   if(isQuote){
     if(!(b.total>0)){ const r=billLines(items).filter(r=>/\b(sub\s*)?total\b/i.test(r.text)).pop(), n=r && (r.text.match(/\d[\d,]*(?:\.\d+)?/g)||[]).map(BILL_NUM).filter(x=>x>0); if(n && n.length) b.total=n[n.length-1]; }
