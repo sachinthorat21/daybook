@@ -154,7 +154,7 @@
       Refund: “<b>Advance refund</b> 5300 bank transfer <b>from</b> Gomtesh Steel … fill it”.<br>
       Key words (any order):<br>
       <b>“Paid</b> 5,100 <b>cash / UPI / bank transfer / cheque to</b> &lt;name&gt; <b>for</b> &lt;category&gt;<b>, received by</b> &lt;name&gt;”<br>
-      Optional: “<b>quantity</b> 10 bags”, “<b>with GST 18 percent</b>”, “<b>bill number</b> 245”, “<b>note</b> …”, “<b>yesterday</b>”, “<b>dated</b> 7 Nov 2026”. Start with “<b>advance</b>” for an advance.<br>
+      Optional: “<b>quantity</b> 10 bags”, “<b>with GST 18 percent</b>”, “<b>bill number</b> 245”, “<b>note</b> …”, “<b>yesterday</b>”, “<b>dated</b> 7 Nov 2026”, “<b>type labour</b>” (Material / Labour / Service / Tools / Overhead). Start with “<b>advance</b>” for an advance.<br>
       <b>Bills:</b> tap “Upload bill”, pick the PDF, then say “for &lt;category&gt;, received by &lt;name&gt;”. It saves as an unpaid bill (Pending Payments); if you’ve already paid, tap “Already paid”. For a <b>quotation</b>, tap “Quotation – advance paid”: it saves as an advance and keeps the PDF. An IONiQ <b>Purchase Record</b> PDF (typed copy of a handwritten bill) fills everything itself; if it says PAID it saves as a payment.<br>
       If something is missing (amount, name, category), it <b>asks you by voice</b> — just answer. For a <b>new category</b>, say <b>“yes”</b> to add it (then say Material / Labour / Service / Tools / Overhead), or say the correct category.<br>
       After the read-back, say <b>“yes”</b> (or haan / ho / save) to save, <b>“no”</b> to cancel.
@@ -281,7 +281,7 @@ function parse(text){
              : /\b(cheque|check)\b/.test(t) ? 'Cheque'
              : /\b(bank transfer|neft|rtgs|imps|bank|online)\b/.test(t) ? 'Bank Transfer' : 'Cash';
   out.dateOff = /day before yesterday/.test(t) ? -2 : /\byesterday\b/.test(t) ? -1 : 0;
-  const stop = '(?=,|\\.|\\s+(?:for|to|from|paid|received by|receive by|note|notes|description|quantity|qty|by cash|in cash|through|via|on|yesterday|today|dated|date|with|without|gst|g s t|bill|invoice|including|plus)\\b|\\s*$)';
+  const stop = '(?=,|\\.|\\s+(?:for|to|from|paid|received by|receive by|note|notes|description|quantity|qty|by cash|in cash|through|via|on|yesterday|today|dated|date|with|without|gst|g s t|bill|invoice|including|plus|type)\\b|\\s*$)';
   const tg = t.replace(/\bg\.?\s?s\.?\s?t\b/g,'gst');
   if(/\b(without|no|non)\s+gst\b/.test(tg)) out.gst='No';
   else if(/\bgst\b/.test(tg)){ out.gst='Yes'; const pm = tg.match(/gst\D{0,12}?(\d{1,2})\s*(?:%|percent|per cent|pc)/) || tg.match(/(\d{1,2})\s*(?:%|percent|per cent|pc)\D{0,12}gst/); out.pct = pm ? +pm[1] : 18; }
@@ -295,6 +295,7 @@ function parse(text){
   const g2 = re => { const m = rest.match(new RegExp('(?:'+re+')\\s+(.+?)'+stop, 'i')); return m ? m[1].trim() : ''; };
   out.to = out.kind==='receipt' ? (g2('\\bfrom') || g2('\\bby')) : out.kind==='pending' ? (g2('\\bto') || g2('\\bfrom')) : g2('\\bto');
   out.cat = g2('\\bfor');
+  const ty = t.match(/\b(?:type|spend type)\s*(?:is\s*)?(material|labou?r|service|tools?|overhead)\b/); if(ty) out.type = parseType(ty[1]);
   const q = t.match(/\b(?:quantity|qty)\s*(\d+(?:\.\d+)?)\s*([a-z]+)?/);
   if(q){ out.qty = +q[1]; out.unit = q[2]||''; }
   if(out.kind==='settle' || out.kind==='refund'){
@@ -312,6 +313,7 @@ function parse(text){
 function applyParse(p){
   if(bill){   // a bill is loaded: keep its amount, supplier, date, GST and number; take only what was spoken
     if(p.catMatch||p.cat){ $('fCat').value = p.catMatch || titleCase(p.cat); if(p.catMatch && catTypes[p.catMatch]) $('fType').value = catTypes[p.catMatch]; }
+    if(p.type) $('fType').value = p.type;
     if(p.recv) $('fRecv').value = p.recvMatch;
     if(p.methodSaid) $('fMethod').value = p.method;
     if(p.qty!=null){ $('fQty').value=p.qty; $('fUnit').value=p.unit; }
@@ -329,7 +331,7 @@ function applyParse(p){
     $('fMethod').value = p.method;
     $('fTo').value = p.party || p.who || '';
     $('fCat').value = p.kind==='settle' ? (p.catMatch || (p.cat ? titleCase(p.cat) : (a.cat||''))) : (a.cat||'');
-    $('fType').value = (p.catMatch && catTypes[p.catMatch]) || a.type || 'Material';
+    $('fType').value = p.type || (p.catMatch && catTypes[p.catMatch]) || a.type || 'Material';
     $('fRecv').value = a.recv || p.party || '';
     if(p.qty!=null){ $('fQty').value=p.qty; $('fUnit').value=p.unit; }
     $('fNote').value = p.note;
@@ -342,6 +344,7 @@ function applyParse(p){
   $('fTo').value = p.toMatch || '';
   $('fCat').value = p.catMatch || (p.cat ? titleCase(p.cat) : '');
   if(p.catMatch && catTypes[p.catMatch]) $('fType').value = catTypes[p.catMatch];
+  if(p.type) $('fType').value = p.type;
   $('fRecv').value = p.kind==='receipt' ? '' : (p.recvMatch || '');
   if(p.qty!=null){ $('fQty').value=p.qty; $('fUnit').value=p.unit; }
   $('fNote').value = p.note;
