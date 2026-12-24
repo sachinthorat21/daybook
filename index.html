@@ -166,13 +166,15 @@
 <script>
 /* ---------- defaults (from the Plot 51 Day Book, refreshed from the Google Sheet) ---------- */
 const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbwg9NEdkSOfmXa9DXrEOG1Y5FdhweCQ1c6iEsmhvrRU5J8K1ngM44PL3NagTIPoy-Xx/exec";
-const CAT_TYPES = {"Documents":"Service","Borewell":"Service","Survey":"Service","Excavation":"Labour","Labour Shed":"Material","Site Consumables":"Tools","Cement":"Material","Bricks":"Material","Crush Sand":"Material","Aggregate":"Material","Watchman & Curing":"Labour","Reinforcement":"Material","Dept Labour":"Labour","Refreshment":"Service","RMC":"Material","Centring & Shuttering":"Service","Binding Wire":"Material","Concrete Cover":"Material","M Sand":"Material","Plumbing":"Material","Water Tanker":"Service","Thermacol":"Material","CCTV":"Material","Curing":"Labour","Generator":"Service","Electricity Bill":"Service","Stone Breaking Labour":"Labour","Stone":"Material","Stone Breaking JCB":"Labour","Office Stationary":"Overhead","JCB":"Labour","Rubble Soling":"Labour","Antitermite Treatment":"Material","Raincoat":"Service","Plinth Compaction":"Labour","Tarpolin Paper":"Material","Murum":"Material","Polythene sheet":"Material","Sanitary & CP Fittings":"Material","Site Office":"Overhead","Architects & Interior Designers":"Service","Shuttering Tape":"Material","Electric Work":"Material","3D View":"Service","Site Welfare – Gift/Bonus":"Service","Water Proofing":"Material","Mistry":"Labour","Helper":"Labour","Rebar Grouts":"Service","Brickwork":"Labour"};
+const CAT_TYPES = {"Documents":"Service","Borewell":"Service","Survey":"Service","Excavation":"Labour","Labour Shed":"Material","Site Consumables":"Tools","Cement":"Material","Bricks":"Material","Crush Sand":"Material","Aggregate":"Material","Watchman & Curing":"Labour","Reinforcement":"Material","Dept Labour":"Labour","Refreshment":"Service","RMC":"Material","Centring & Shuttering":"Service","Binding Wire":"Material","Concrete Cover":"Material","M Sand":"Material","Plumbing":"Material","Water Tanker":"Service","Thermacol":"Material","CCTV":"Material","Curing":"Labour","Generator":"Service","Electricity Bill":"Service","Stone Breaking Labour":"Labour","Stone":"Material","Stone Breaking JCB":"Labour","Office Stationary":"Overhead","JCB":"Labour","Rubble Soling":"Labour","Antitermite Treatment":"Material","Raincoat":"Service","Plinth Compaction":"Labour","Tarpolin Paper":"Material","Murum":"Material","Polythene sheet":"Material","Sanitary & CP Fittings":"Material","Site Office":"Overhead","Architects & Interior Designers":"Service","Shuttering Tape":"Material","Electric Work":"Material","3D View":"Service","Site Welfare – Gift/Bonus":"Service","Water Proofing":"Material","Mistry":"Labour","Male Helper":"Labour","Female Helper":"Labour","Rebar Grouts":"Service","Brickwork":"Labour"};
 const DEFAULT_NAMES = ["Vaibhav","Padmavati Traders","Ajinkya Chavan","Surjeet Dad","Shree Dattkrupa Services","Bhavkanna Jadhav","Sopan","Sandeep Gaikwad","Bhumi RMC","Maruti","Shree Enterprises","Shrey Enterprises","M/S S K Agencies","Gomtesh Steel","Burle","Sachin Kamble","RRUP Enterprises","Krushna Brick Supplier","Uttapa","MSEB","Muley Xerox","Sagar Mulla","Satish Namdev kaluche","Ganesh Patil","Mahadeo","Pooja RMC","Gaurav","Shri Balaji Traders","Yugesh Enterprises","Rishabh Kumbhar","Rushabh Kumbhar","Sachin patil","Tahir","Damodar Yalan Patil","Vinay Kukade","Yuvraj Tivale","Soham Patil","Constro Agencies","Sudarshan Yadav","Telywell Services","Kishan Lalwani","Titus Shop","Kohinoor Tarpolin","Sunil Jadhav","Ranjeet Kumbhar","Sagar Bhosale","Oswal","Karan Stone Crusher","Uday Giri","Deep Mondal","Ganesh Sales & Services","Avishkar Toilet","Ravi Patil","Durga Weight","Karbhari","Karbhari Breaker and core cutting","Changbhala Construction","Manoj Kumar","Kaluche","Shri Mahalakshmi Ceramics","Jaydeep Shinde"];
 
 const LS = { get:(k,d)=>{ try{ const v=localStorage.getItem('dbv_'+k); return v==null?d:JSON.parse(v);}catch(e){return d;} },
              set:(k,v)=>{ try{ localStorage.setItem('dbv_'+k, JSON.stringify(v)); }catch(e){} } };
 let cfg = { url: LS.get('url', DEFAULT_URL), key: LS.get('key', '') };
 let catTypes = Object.assign({}, CAT_TYPES, LS.get('catTypes', {}));
+delete catTypes['Helper'];   // plain "Helper" is now "Male Helper"
+const fixCat = c => /^helpers?$/i.test(String(c||'').trim()) ? 'Male Helper' : c;
 let names = Array.from(new Set(DEFAULT_NAMES.concat(LS.get('names', []))));
 let kind = 'payment';
 let rcats = Array.from(new Set(['Advance','Advance Refund','Payment Against Invoice'].concat(LS.get('rcats', []))));
@@ -294,7 +296,7 @@ function parse(text){
   let rest = raw.replace(/\b(?:received by|receive by)\s+.+?(?=,|\.|\s+(?:note|notes|description|quantity|qty)\b|\s*$)/i,' ');
   const g2 = re => { const m = rest.match(new RegExp('(?:'+re+')\\s+(.+?)'+stop, 'i')); return m ? m[1].trim() : ''; };
   out.to = out.kind==='receipt' ? (g2('\\bfrom') || g2('\\bby')) : out.kind==='pending' ? (g2('\\bto') || g2('\\bfrom')) : g2('\\bto');
-  out.cat = g2('\\bfor');
+  out.cat = fixCat(g2('\\bfor'));
   const ty = t.match(/\b(?:type|spend type)\s*(?:is\s*)?(material|labou?r|service|tools?|overhead)\b/); if(ty) out.type = parseType(ty[1]);
   const q = t.match(/\b(?:quantity|qty)\s*(\d+(?:\.\d+)?)\s*([a-z]+)?/);
   if(q){ out.qty = +q[1]; out.unit = q[2]||''; }
@@ -1088,7 +1090,7 @@ async function refreshFromSheet(){
     if(P[0]==='R' && P[4]!=='1'){
       const f=P.slice(5);
       if(P[1]==='payments'){ [f[8],f[16]].forEach(n=>{ n=clean(n); if(n) seen.add(n); });
-        const c=clean(f[2]), ty=clean(f[15]); if(c && ty){ typeCount[c]=typeCount[c]||{}; typeCount[c][ty]=(typeCount[c][ty]||0)+1; } }
+        const c=fixCat(clean(f[2])), ty=clean(f[15]); if(c && ty){ typeCount[c]=typeCount[c]||{}; typeCount[c][ty]=(typeCount[c][ty]||0)+1; } }
       if(P[1]==='pending' && P[2] && +f[4]>0) newPend.push({ id:P[2], f });
       if(P[1]==='receipts'){ const n=clean(f[8]); if(n) seen.add(n); const c=clean(f[2]); if(c && !rcats.includes(c)) rcats.push(c); }
       if(P[1]==='advances'){ const n=clean(f[2]); if(n){ const a = newAdv[n] || (newAdv[n]={given:0,settled:0,type:'',cat:'',recv:''});
@@ -1097,7 +1099,7 @@ async function refreshFromSheet(){
           if(clean(f[3])) a.type=clean(f[3]); if(clean(f[4])) a.cat=clean(f[4]); if(clean(f[16])) a.recv=clean(f[16]); } }
       if(P[1]==='advances'){ [f[2],f[16]].forEach(n=>{ n=clean(n); if(n) seen.add(n); }); }
     }
-    if(P[0]==='M' && P[1]==='particulars' && P[2]){ P[2].split('~').forEach(c=>{ c=clean(c); if(c && !/^(xyz|abc|dfe|dfg|fgh|uio|dsf|sdf)$/i.test(c) && !(c in catTypes)) catTypes[c]='Material'; }); }
+    if(P[0]==='M' && P[1]==='particulars' && P[2]){ P[2].split('~').forEach(c=>{ c=fixCat(clean(c)); if(c && !/^(xyz|abc|dfe|dfg|fgh|uio|dsf|sdf)$/i.test(c) && !(c in catTypes)) catTypes[c]='Material'; }); }
   }
   for(const c in typeCount){ const t=Object.entries(typeCount[c]).sort((a,b)=>b[1]-a[1])[0][0]; catTypes[c]=t; }
   LS.set('rcats', rcats);
