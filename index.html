@@ -166,7 +166,7 @@
 <script>
 /* ---------- defaults (from the Plot 51 Day Book, refreshed from the Google Sheet) ---------- */
 const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbwg9NEdkSOfmXa9DXrEOG1Y5FdhweCQ1c6iEsmhvrRU5J8K1ngM44PL3NagTIPoy-Xx/exec";
-const CAT_TYPES = {"Documents":"Service","Borewell":"Service","Survey":"Service","Excavation":"Labour","Labour Shed":"Material","Site Consumables":"Tools","Cement":"Material","Bricks":"Material","Crush Sand":"Material","Aggregate":"Material","Watchman & Curing":"Labour","Reinforcement":"Material","Dept Labour":"Labour","Refreshment":"Service","RMC":"Material","Centring & Shuttering":"Service","Binding Wire":"Material","Concrete Cover":"Material","M Sand":"Material","Plumbing":"Material","Water Tanker":"Service","Thermacol":"Material","CCTV":"Material","Curing":"Labour","Generator":"Service","Electricity Bill":"Service","Stone Breaking Labour":"Labour","Stone":"Material","Stone Breaking JCB":"Labour","Office Stationary":"Overhead","JCB":"Labour","Rubble Soling":"Labour","Antitermite Treatment":"Material","Raincoat":"Service","Plinth Compaction":"Labour","Tarpolin Paper":"Material","Murum":"Material","Polythene sheet":"Material","Sanitary & CP Fittings":"Material","Site Office":"Overhead","Architects & Interior Designers":"Service","Shuttering Tape":"Material","Electric Work":"Material","3D View":"Service","Site Welfare – Gift/Bonus":"Service","Water Proofing":"Material","Mistry":"Labour","Male Helper":"Labour","Female Helper":"Labour","Rebar Grouts":"Service","Brickwork":"Labour"};
+const CAT_TYPES = {"Documents":"Service","Borewell":"Service","Survey":"Service","Excavation":"Labour","Labour Shed":"Material","Site Consumables":"Tools","Cement":"Material","Bricks":"Material","Crush Sand":"Material","Aggregate":"Material","Watchman & Curing":"Labour","Reinforcement":"Material","Dept Labour":"Labour","Refreshment":"Service","RMC":"Material","Centring & Shuttering":"Service","Binding Wire":"Material","KDM Glass Fiber 12mm":"Material","KDM Glass Fiber 6mm":"Material","Concrete Cover":"Material","M Sand":"Material","Plumbing":"Material","Water Tanker":"Service","Thermacol":"Material","CCTV":"Material","Curing":"Labour","Generator":"Service","Electricity Bill":"Service","Stone Breaking Labour":"Labour","Stone":"Material","Stone Breaking JCB":"Labour","Office Stationary":"Overhead","JCB":"Labour","Rubble Soling":"Labour","Antitermite Treatment":"Material","Raincoat":"Service","Plinth Compaction":"Labour","Tarpolin Paper":"Material","Murum":"Material","Polythene sheet":"Material","Sanitary & CP Fittings":"Material","Site Office":"Overhead","Architects & Interior Designers":"Service","Shuttering Tape":"Material","Electric Work":"Material","3D View":"Service","Site Welfare – Gift/Bonus":"Service","Water Proofing":"Material","Mistry":"Labour","Male Helper":"Labour","Female Helper":"Labour","Rebar Grouts":"Service","Brickwork":"Labour"};
 const DEFAULT_NAMES = ["Vaibhav","Padmavati Traders","Ajinkya Chavan","Surjeet Dad","Shree Dattkrupa Services","Bhavkanna Jadhav","Sopan","Sandeep Gaikwad","Bhumi RMC","Maruti","Shree Enterprises","Shrey Enterprises","M/S S K Agencies","Gomtesh Steel","Burle","Sachin Kamble","RRUP Enterprises","Krushna Brick Supplier","Uttapa","MSEB","Muley Xerox","Sagar Mulla","Satish Namdev kaluche","Ganesh Patil","Mahadeo","Pooja RMC","Gaurav","Shri Balaji Traders","Yugesh Enterprises","Rishabh Kumbhar","Rushabh Kumbhar","Sachin patil","Tahir","Damodar Yalan Patil","Vinay Kukade","Yuvraj Tivale","Soham Patil","Constro Agencies","Sudarshan Yadav","Telywell Services","Kishan Lalwani","Titus Shop","Kohinoor Tarpolin","Sunil Jadhav","Ranjeet Kumbhar","Sagar Bhosale","Oswal","Karan Stone Crusher","Uday Giri","Deep Mondal","Ganesh Sales & Services","Avishkar Toilet","Ravi Patil","Durga Weight","Karbhari","Karbhari Breaker and core cutting","Changbhala Construction","Manoj Kumar","Kaluche","Shri Mahalakshmi Ceramics","Jaydeep Shinde"];
 
 const LS = { get:(k,d)=>{ try{ const v=localStorage.getItem('dbv_'+k); return v==null?d:JSON.parse(v);}catch(e){return d;} },
@@ -710,9 +710,9 @@ async function save(byVoice){
   let body = 'KEY\t'+cfg.key, nItems=0;
   if(splitOn()){ const keep=['fAmt','fQty','fUnit','fNote'].map(i=>$(i).value);
     bill.lines.forEach((x,i)=>{ $('fAmt').value=x.amount; $('fQty').value=x.qty; $('fUnit').value=x.unit;
-      $('fNote').value = x.desc + (keep[3] ? ' - '+keep[3] : '');
+      $('fNote').value = (x.note||x.desc) + (keep[3] ? ' - '+keep[3] : ''); $('fCat').value = x.cat||cat;
       const one=buildLine(); body += '\nR\t'+one.col+'\t'+id+(i?'-i'+i:'')+'\t0\t'+one.f.join('\t'); });
-    ['fAmt','fQty','fUnit','fNote'].forEach((i,k)=>$(i).value=keep[k]); nItems=bill.lines.length;
+    ['fAmt','fQty','fUnit','fNote'].forEach((i,k)=>$(i).value=keep[k]); $('fCat').value=cat; nItems=bill.lines.length;
   } else body += '\nR\t'+col+'\t'+id+'\t0\t'+f.join('\t');
   (built.extra||[]).forEach((x,i)=>{ body += '\nR\t'+x.col+'\t'+id+'-'+(i+1)+'\t0\t'+x.f.join('\t'); });
   $('save').disabled=true; status('Saving…');
@@ -832,7 +832,7 @@ function showSplit(){
   const box=$('advInfo'); if(!splitOn()) return;
   box.style.display='block';
   box.textContent = 'This bill has '+bill.lines.length+' items. It will be saved as '+bill.lines.length+' entries with the same bill number: '+
-    bill.lines.map(x=>x.desc+(x.qty?' – '+x.qty+' '+x.unit:'')+' – ₹'+inr(x.amount)).join('; ')+(bill.extra?'. Loading/transport ₹'+inr(bill.extra)+' is shared between the items':'')+'. (Change the amount to save it as one entry.)';
+    bill.lines.map(x=>(x.cat?x.cat+(x.note?' ('+x.note+')':''):x.desc)+(x.qty?' – '+x.qty+' '+x.unit:'')+' – ₹'+inr(x.amount)).join('; ')+(bill.extra?'. Loading/transport ₹'+inr(bill.extra)+' is shared between the items':'')+'. (Change the amount to save it as one entry.)';
 }
 
 /* ---------- keep the bill PDF: Google Drive "Daybook Bills" → Excel's Bills folder ---------- */
@@ -864,7 +864,23 @@ function billLines(items){
   return rows.sort((a,b)=>a.y-b.y);
 }
 const BILL_NUM = s => { const m=String(s).replace(/[^\d.,-]/g,'').replace(/,/g,''); return m?parseFloat(m):NaN; };
+// A bill printed without paise ("12,824") is read a second time with ".00" added to whole-rupee amounts.
+// The second reading is used only when the first does not add up and the second does, so other bills are read as before.
+const billAddsUp = b => b.total>0 && b.taxable>0 && b.tax>0 && Math.abs(b.taxable+b.tax-b.total)<=2;
 function parseBill(items, ownGstin){
+  const a=readBillItems(items, ownGstin); if(billAddsUp(a)) return a;
+  const h=items.filter(i=>/^\s*(Total\s*)?Amount\s*$/i.test(i.str)).sort((p,q)=>q.x-p.x)[0];   // right-most "Amount" heading
+  const its=items.map(i=>{ const t=i.str.trim();
+    return /^\d{1,3}(,\d{2,3})+$/.test(t) || (h && /^\d{1,3}$/.test(t) && i.x>h.x-10) ? {...i,str:t+'.00'}
+         : {...i,str:i.str.replace(/\((\d+(?:\.\d+)?)\s*((?:GM|G|KG)S?)\)/i,'$1$2')}; });   // "(1000 GM)" -> pack size inside the item name
+  const b=readBillItems(its, ownGstin); if(!billAddsUp(b)) return a;
+  (b.lines||[]).forEach(x=>{ const m=x.desc.match(/(\d+(?:\.\d+)?)\s*(GM|G|KG)S?$/i);        // 50 nos of 60 gm = 3 kg
+    if(m && x.unit==='nos' && x.qty>0){ x.qty=Math.round(x.qty*m[1]*(/^k/i.test(m[2])?1000:1))/1000; x.unit='kg'; }
+    const k=x.desc.replace(/\s+/g,'').match(/^KDM.*?Fib(?:er|re)(12|6)mm/i);
+    if(k){ x.cat='KDM Glass Fiber '+k[1]+'mm'; x.note=k[1]==='12'?'RMC':'plaster material'; } });
+  return b;
+}
+function readBillItems(items, ownGstin){
   const rows=billLines(items), all=rows.map(r=>r.text).join('\n'), out={};
   const near = (labelRe, valRe, needDigit) => {   // value beside a label ("Invoice No. : 335") or under it (Tally layout)
     const ok = i => valRe.test(i.str.trim()) && !labelRe.test(i.str) && (!needDigit || /\d/.test(i.str));
@@ -897,6 +913,7 @@ function parseBill(items, ownGstin){
     if(left && !skip.test(left) && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(left) && !/^[0-9a-f\-]{10,}$/i.test(left) && !/:/.test(left)){ out.seller=left.replace(/\s+(Invoice|Dated|Delivery|e-?Way|Buyer|Mode|Reference|Bill|Date)\b.*$/i,'').trim(); break; } }
   // money
   const totInv = all.match(/Total\s*Inv(?:oice)?\s*Amt\s*:?\s*([\d,]+\.\d{2})/i);
+  out.seller=(out.seller||'').replace(/\s*\(\d{2,4}-\d{2,4}\)\s*$/,'');   // "MECHTECH INDUSTRIES (26-27)"
   let total = totInv ? BILL_NUM(totInv[1]) : NaN;
   if(isNaN(total)){ const gr=rows.find(r=>/Grand\s*Total|Net\s*(Amount|Payable)|Amount\s*Payable|Invoice\s*Total|Bill\s*Amount(?!\s*Chargeable)/i.test(r.text) && /[\d,]+\.\d{2}/.test(r.text));
     if(gr) total=Math.max(...gr.text.match(/[\d,]+\.\d{2}/g).map(BILL_NUM)); }
@@ -1067,7 +1084,8 @@ async function readBill(file){
   $('fGst').value = b.tax>0 ? 'Yes' : 'No'; if(b.rate) $('fPct').value=String(b.rate);
   $('fNote').value = b.desc||'';
   if(b.qty>0){ $('fQty').value=b.qty; $('fUnit').value=b.unit||''; }
-  if(b.lines){ splitBill(b); $('fQty').value=''; $('fUnit').value=''; $('fNote').value=''; showSplit(); }
+  if(b.lines){ splitBill(b); $('fQty').value=''; $('fUnit').value=''; $('fNote').value=''; showSplit();
+    if(b.lines[0].cat){ $('fCat').value=b.lines[0].cat; $('fType').value=catTypes[b.lines[0].cat]||'Material'; } }
   markCat(); gstLine();
   $('paidAsk').style.display='block';
   const miss = [!$('fCat').value&&'category', !$('fRecv').value&&'received by'].filter(Boolean);
