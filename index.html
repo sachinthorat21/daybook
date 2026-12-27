@@ -1015,8 +1015,9 @@ function parsePurchaseRecord(items){
 // IONiQ's own "MATERIAL RECEIVED NOTE" with a "Day Book head" column: each item keeps its own category and received date
 const isReceivedNote = txt => /MATERIAL\s*RECEIVED\s*NOTE/i.test(txt) && /Day\s*Book\s*head/i.test(txt) && /\bMRN-/.test(txt);
 function parseReceivedNote(items){
-  const rows=billLines(items), all=rows.map(r=>r.text).join('\n'), out={record:true, mrn:true, tax:0, type:'Material', recv:'IONiQ'};
+  const rows=billLines(items), all=rows.map(r=>r.text).join('\n'), out={record:true, mrn:true, tax:0, type:'Material'};
   out.seller=((all.match(/Supplier\s*:\s*(.+?)(?=\s+Contract\s*No|\n|$)/i)||[])[1]||'').replace(/\s+/g,' ').trim();
+  out.recv=out.seller;   // Day Book "Received By" = who receives the money (supplier), not who received the material (IONiQ)
   out.inv=(all.match(/\bMRN-[A-Z0-9-]+/)||[])[0]||'';
   const iso=t=>{ const m=String(t||'').match(/^(\d{2})-(\d{2})-(\d{4})$/); return m?m[3]+'-'+m[2]+'-'+m[1]:''; };
   const h=rows.findIndex(r=>/^Sr\b/.test(r.text) && /Day\s*Book\s*head/i.test(r.text) && /Amount/i.test(r.text)), L=[];
@@ -1069,7 +1070,7 @@ function loadPurchaseRecord(b, file){
   if(b.qty>0){ $('fQty').value=b.qty; $('fUnit').value=b.unit||''; }
   setKind(b.paid ? 'payment' : 'pending');
   if(b.method) $('fMethod').value = b.method;
-  if(b.recv) $('fRecv').value = b.recv;
+  if(b.recv) $('fRecv').value = best(names, b.recv, 0.6) || b.recv;
   if(b.lines) b.lines.forEach(x=>{ if(x.cat) x.cat = best(curCats(), x.cat, 0.9) || x.cat; });
   if(b.lines){ splitBill(b); showSplit(); }
   markCat(); gstLine();
